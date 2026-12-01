@@ -13,9 +13,22 @@ import OSLog
 
 let author = "Bart Reardon - Adapted from outset by Joseph Chilcote (chilcote@gmail.com) https://github.com/chilcote/outset"
 let outsetVersion: String = {
-    let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development"
+    var bundle = Bundle.main
 #if MANAGED_STATE_KEEPER
-    if let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String, !build.isEmpty {
+    if bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") == nil {
+        // Launching through /usr/local/outset/outset can give Bundle.main the
+        // symlink's directory instead of the app's Contents directory.
+        let executable = bundle.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])
+        let app = executable.resolvingSymlinksInPath()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        if let resolvedBundle = Bundle(url: app) {
+            bundle = resolvedBundle
+        }
+    }
+#endif
+    let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development"
+#if MANAGED_STATE_KEEPER
+    if let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String, !build.isEmpty {
         return "\(version).\(build)"
     }
 #endif
