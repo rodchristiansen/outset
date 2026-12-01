@@ -35,12 +35,12 @@ func migrateLegacyPreferences() {
                 case newoldRootUserDefaults:
                     if isRoot {
                         writeLog("\(newoldRootUserDefaults) migration", logLevel: .debug)
-                        let legacyDefaultKeys = CFPreferencesCopyKeyList(Bundle.main.bundleIdentifier! as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+                        let legacyDefaultKeys = CFPreferencesCopyKeyList(outsetPreferencesDomain as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
                         for key in legacyDefaultKeys as! [CFString] {
-                            let keyValue = CFPreferencesCopyValue(key, Bundle.main.bundleIdentifier! as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+                            let keyValue = CFPreferencesCopyValue(key, outsetPreferencesDomain as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
                             CFPreferencesSetValue(key as CFString,
                                                   keyValue as CFPropertyList,
-                                                  Bundle.main.bundleIdentifier! as CFString,
+                                                  outsetPreferencesDomain as CFString,
                                                   kCFPreferencesAnyUser,
                                                   kCFPreferencesAnyHost)
                         }

@@ -23,13 +23,13 @@ import Foundation
 ///
 /// - Note: All decisions and actions are logged at `.info` level.
 /// - SeeAlso: `processOnDemandPrivilegedTasks()`
-func processOnDemandTasks(consoleUser: String) {
+func processOnDemandTasks(consoleUser: String) throws {
     writeLog("Processing on-demand", logLevel: .info)
     if !folderContents(type: .onDemand).isEmpty {
         if !["root", "loginwindow"].contains(consoleUser) {
             let currentUser = NSUserName()
             if consoleUser == currentUser {
-                processItems(.onDemand, consoleUser: consoleUser)
+                try processItems(.onDemand, consoleUser: consoleUser)
                 createTrigger(Trigger.cleanup.path)
             } else {
                 writeLog("User \(currentUser) is not the current console user. Skipping on-demand run.", logLevel: .info)
@@ -55,12 +55,13 @@ func processOnDemandTasks(consoleUser: String) {
 ///
 /// - Note: All decisions are logged at `.info` level for visibility.
 /// - SeeAlso: `processOnDemandTasks()`
-func processOnDemandPrivilegedTasks(consoleUser: String) {
-    ensureRoot("execute on-demand-privileged")
+func processOnDemandPrivilegedTasks(consoleUser: String) throws {
+    try ensureRoot("execute on-demand-privileged")
     writeLog("Processing on-demand-privileged", logLevel: .info)
     if !["loginwindow"].contains(consoleUser) {
         if !folderContents(type: .onDemandPrivileged).isEmpty {
-            processItems(.onDemandPrivileged, consoleUser: consoleUser)
+            try processItems(.onDemandPrivileged, consoleUser: consoleUser)
+            guard manualRun?.isCancelled != true else { return }
             // The trigger exists only when launchd started this run; a run started
             // by hand has none to remove.
             if checkFileExists(path: Trigger.onDemandPrivileged.path) {

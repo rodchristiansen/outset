@@ -241,11 +241,13 @@ func canRotateLogFile(_ path: String) -> Bool {
 }
 
 func printStdErr(_ errorMessage: String) {
+    manualRun?.output(errorMessage)
     var standardError = StandardError()
     print(errorMessage, to: &standardError)
 }
 
 func printStdOut(_ message: String) {
+    manualRun?.output(message)
     print(message)
 }
 

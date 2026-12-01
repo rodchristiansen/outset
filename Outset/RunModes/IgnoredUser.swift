@@ -26,8 +26,8 @@ import Foundation
 ///
 /// - Important: Requires root privileges.
 /// - SeeAlso: `removeIgnoredUsers(_:prefs:)`
-func addIgnoredUsers(_ userArray: [String] = [], prefs: inout OutsetPreferences) {
-    ensureRoot("add to ignored users")
+func addIgnoredUsers(_ userArray: [String] = [], prefs: inout OutsetPreferences) throws {
+    try ensureRoot("add to ignored users")
     for username in userArray {
         if prefs.ignoredUsers.contains(username) {
             writeLog("User \"\(username)\" is already in the ignored users list", logLevel: .info)
@@ -58,8 +58,8 @@ func addIgnoredUsers(_ userArray: [String] = [], prefs: inout OutsetPreferences)
 ///
 /// - Important: Requires root privileges.
 /// - SeeAlso: `addIgnoredUsers(_:prefs:)`
-func removeIgnoredUsers(_ userArray: [String] = [], prefs: inout OutsetPreferences) {
-    ensureRoot("remove ignored users")
+func removeIgnoredUsers(_ userArray: [String] = [], prefs: inout OutsetPreferences) throws {
+    try ensureRoot("remove ignored users")
     for username in userArray {
         if let index = prefs.ignoredUsers.firstIndex(of: username) {
             writeLog("Removing \(username) from ignored users list", logLevel: .info)

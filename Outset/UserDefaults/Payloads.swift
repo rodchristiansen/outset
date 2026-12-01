@@ -79,6 +79,7 @@ struct ScriptPayloads: Codable {
             writeLog("Processing scripts for context: \(context)")
             didProcess = true
             for (name, base64Data) in scripts {
+                if manualRun?.isCancelled == true { break }
                 writeLog("Processing \(context) payload script : \(name)")
                 if let script = decodeBase64Script(base64Data: base64Data) {
                     if let tempScript = saveTempFile(script) {
@@ -124,10 +125,10 @@ struct ScriptPayloads: Codable {
 // Utility to load `ScriptPayloads` from UserDefaults
 class ScriptPayloadManager {
     private let userDefaults: UserDefaults
-    private let appBundle: CFString = Bundle.main.bundleIdentifier! as CFString
+    private let appBundle: CFString = outsetPreferencesDomain as CFString
 
     init() {
-        self.userDefaults = UserDefaults.standard
+        self.userDefaults = outsetDefaults
     }
 
     private var allPreferenceKeys: [String] {

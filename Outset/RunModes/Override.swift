@@ -29,8 +29,8 @@ import Foundation
 ///
 /// - Important: Requires root privileges.
 /// - SeeAlso: `runRemoveOveride(_:prefs:)`
-func runAddOveride(_ overrides: [String] = [], prefs: inout OutsetPreferences) {
-    ensureRoot("add scripts to override list")
+func runAddOveride(_ overrides: [String] = [], prefs: inout OutsetPreferences) throws {
+    try ensureRoot("add scripts to override list")
     let loginOnce = PayloadType.loginOnce
     let loginPrivilegedOnce = PayloadType.loginPrivilegedOnce
 
@@ -69,8 +69,8 @@ func runAddOveride(_ overrides: [String] = [], prefs: inout OutsetPreferences) {
 ///
 /// - Important: Requires root privileges.
 /// - SeeAlso: `runAddOveride(_:prefs:)`
-func runRemoveOveride(_ overrides: [String] = [], prefs: inout OutsetPreferences) {
-    ensureRoot("remove scripts to override list")
+func runRemoveOveride(_ overrides: [String] = [], prefs: inout OutsetPreferences) throws {
+    try ensureRoot("remove scripts to override list")
     let loginOnce = PayloadType.loginOnce
 
     for var override in overrides {

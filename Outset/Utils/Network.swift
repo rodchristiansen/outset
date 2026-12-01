@@ -39,6 +39,7 @@ func waitForNetworkUp(timeout: Double) -> Bool {
     var networkUp = false
     let deadline = DispatchTime.now() + timeout
     while !networkUp && DispatchTime.now() < deadline {
+        if manualRun?.isCancelled == true { return false }
         writeLog("Waiting for network...", logLevel: .debug)
         networkUp = isNetworkUp()
         if !networkUp {

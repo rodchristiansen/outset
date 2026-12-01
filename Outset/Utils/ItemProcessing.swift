@@ -8,13 +8,14 @@
 
 import Foundation
 
-func processItems(_ payloadType: PayloadType, consoleUser: String, deleteItems: Bool=false, once: Bool=false, override: RunOnce = [:]) {
+func processItems(_ payloadType: PayloadType, consoleUser: String, deleteItems: Bool=false, once: Bool=false, override: RunOnce = [:]) throws {
     // Main processing logic
     let path = payloadType.directoryPath
 
+    guard manualRun?.isCancelled != true else { return }
     if !checkFileExists(path: path) {
         writeLog("\(path) does not exist. Exiting")
-        exit(1)
+        throw OutsetRunError.missingPayloadDirectory(path)
     }
 
     // Profile support has been removed in Outset v4
@@ -64,6 +65,7 @@ func processPackages(packages: [String], once: Bool=false, override: RunOnce = [
 
     // loop through the packages list and process installs.
     for package in packages {
+        if manualRun?.isCancelled == true { break }
         if checksumsAvailable && !verifySHASUMForFile(filename: package, shasumArray: checksumList) {
             continue
         }
@@ -141,14 +143,18 @@ func processScripts(scripts: [String], consoleUser: String, altName: String = ""
     if !backgroundScripts.isEmpty {
         let group = DispatchGroup()
         let backgroundScriptTimeoutSeconds = prefs.backgroundScriptTimeout   // 0 = no limit
-        // Serialise run-once writes from background tasks to avoid data races
+        // Keep background records separate while foreground scripts update their own.
+        var backgroundRunOnce = runOnce
         let runOnceLock = DispatchQueue(label: "io.macadmins.outset.runonce")
 
         for script in backgroundScripts {
+            if manualRun?.isCancelled == true { break }
             let scriptName = altName.isEmpty ? script : altName
 
             group.enter()
             DispatchQueue.global().async {
+                defer { group.leave() }
+                guard manualRun?.isCancelled != true else { return }
                 var taskProcess: Process?
 
                 // Log launch with a temporary tag; we'll get the real PID below
@@ -159,10 +165,10 @@ func processScripts(scripts: [String], consoleUser: String, altName: String = ""
                 var isOverride = false
                 if once {
                     runOnceLock.sync {
-                        if runOnce.contains(where: { $0.key == scriptName }) {
+                        if backgroundRunOnce.contains(where: { $0.key == scriptName }) {
                             if override.contains(where: { $0.key == scriptName }),
                                let overrideDate = override[scriptName],
-                               let ranDate = runOnce[scriptName],
+                               let ranDate = backgroundRunOnce[scriptName],
                                overrideDate > ranDate {
                                 isOverride = true
                             } else {
@@ -174,7 +180,6 @@ func processScripts(scripts: [String], consoleUser: String, altName: String = ""
 
                 guard shouldRun else {
                     writeLog("[BG] Skipping \(scriptName) — already processed (run-once)", logLevel: .debug)
-                    group.leave()
                     return
                 }
 
@@ -218,22 +223,21 @@ func processScripts(scripts: [String], consoleUser: String, altName: String = ""
                     writeLog("\(bgTag) \(scriptName) completed successfully", logLevel: .info)
                     if once {
                         _ = runOnceLock.sync {
-                            runOnce.updateValue(Date(), forKey: scriptName)
+                            backgroundRunOnce.updateValue(Date(), forKey: scriptName)
                         }
                     }
                 }
 
-                if deleteItems {
+                if deleteItems && manualRun?.isCancelled != true {
                     pathCleanup(script)
                 }
-
-                group.leave()
             }
         }
 
         // ── Foreground execution ───────────────────────────────────────────────
         // Runs sequentially on the current thread while background tasks run concurrently.
         for script in foregroundScripts {
+            if manualRun?.isCancelled == true { break }
             let scriptName = altName.isEmpty ? script : altName
             runScript(script, scriptName: scriptName, consoleUser: consoleUser,
                       once: once, override: override, deleteItems: deleteItems,
@@ -243,7 +247,7 @@ func processScripts(scripts: [String], consoleUser: String, altName: String = ""
         // Wait for all background tasks before returning so outset can exit cleanly.
         // With a timeout of 0 we wait indefinitely — the scripts themselves
         // are responsible for their own termination.
-        if backgroundScriptTimeoutSeconds > 0 {
+        if backgroundScriptTimeoutSeconds > 0 && manualRun == nil {
             let result = group.wait(timeout: .now() + .seconds(backgroundScriptTimeoutSeconds + 5))
             if result == .timedOut {
                 writeLog("Background script group wait timed out — some tasks may still be running", logLevel: .error)
@@ -251,9 +255,12 @@ func processScripts(scripts: [String], consoleUser: String, altName: String = ""
         } else {
             group.wait()
         }
+        let backgroundResults = runOnceLock.sync { backgroundRunOnce }
+        runOnce.merge(backgroundResults, uniquingKeysWith: max)
     } else {
         // No background scripts — run foreground scripts sequentially as normal.
         for script in foregroundScripts {
+            if manualRun?.isCancelled == true { break }
             let scriptName = altName.isEmpty ? script : altName
             runScript(script, scriptName: scriptName, consoleUser: consoleUser,
                       once: once, override: override, deleteItems: deleteItems,
@@ -276,7 +283,7 @@ private func runScript(_ script: String, scriptName: String, consoleUser: String
         writeLog("Processing run-once \(scriptName)", logLevel: .info)
         if !runOnce.contains(where: { $0.key == scriptName }) {
             writeLog("run-once not yet processed. proceeding", logLevel: .debug)
-            let (output, error, status) = runShellCommand(script, args: [consoleUser], verbose: true)
+            let (output, error, status) = runShellCommand(script, args: [consoleUser], verbose: true, interruptible: true)
             if status != 0 {
                 writeLog(error, logLevel: .error)
             } else {
@@ -289,7 +296,7 @@ private func runScript(_ script: String, scriptName: String, consoleUser: String
                 writeLog("override for \(scriptName) dated \(override[scriptName]!)", logLevel: .debug)
                 if override[scriptName]! > runOnce[scriptName]! {
                     writeLog("Actioning script override", logLevel: .debug)
-                    let (output, error, status) = runShellCommand(script, args: [consoleUser], verbose: true)
+                    let (output, error, status) = runShellCommand(script, args: [consoleUser], verbose: true, interruptible: true)
                     if status != 0 {
                         writeLog(error, logLevel: .error)
                     } else {
@@ -305,12 +312,12 @@ private func runScript(_ script: String, scriptName: String, consoleUser: String
         }
     } else {
         writeLog("Processing script \(scriptName)", logLevel: .info)
-        let (_, error, status) = runShellCommand(script, args: [consoleUser], verbose: true)
+        let (_, error, status) = runShellCommand(script, args: [consoleUser], verbose: true, interruptible: true)
         if status != 0 {
             writeLog(error, logLevel: .error)
         }
     }
-    if deleteItems {
+    if deleteItems && manualRun?.isCancelled != true {
         pathCleanup(script)
     }
 }

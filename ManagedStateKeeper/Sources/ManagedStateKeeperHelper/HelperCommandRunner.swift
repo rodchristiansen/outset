@@ -9,14 +9,12 @@
 import Foundation
 import Security
 import ManagedStateKeeperXPC
+import OutsetEngine
 
 final class HelperCommandRunner: NSObject, HelperXPCProtocol, @unchecked Sendable {
-    // Safety invariant: `process` is only mutated on the XPC dispatch queue
-    // which serializes all incoming calls. The connection holds a strong
-    // reference to this object; invalidationHandler calls cancelRunningProcess
-    // on the same queue.
     private let connection: NSXPCConnection
-    private var process: Process?
+    private let runLock = NSLock()
+    private var activeRun: OutsetEngine.PrivilegedRun?
 
     private static var domain: CFString { StateKeeperConstants.preferenceDomain as CFString }
 
@@ -29,107 +27,58 @@ final class HelperCommandRunner: NSObject, HelperXPCProtocol, @unchecked Sendabl
     func run(mode: String) {
         let clientProxy = connection.remoteObjectProxy as? HelperXPCClientProtocol
 
-        guard let runMode = RunMode(rawValue: mode), runMode.runsInHelper else {
+        let engineMode: OutsetEngine.PrivilegedMode
+        switch RunMode(rawValue: mode) {
+        case .boot: engineMode = .boot
+        case .loginPrivileged: engineMode = .login
+        case .onDemandPrivileged: engineMode = .onDemand
+        case .onDemand, nil:
             clientProxy?.didEncounterError("Unknown run mode: \(mode)")
             clientProxy?.runDidComplete(success: false, exitCode: -1)
             return
         }
-        guard process == nil else {
+
+        let run = OutsetEngine.PrivilegedRun(mode: engineMode) { [weak self] text in
+            let proxy = self?.connection.remoteObjectProxy as? HelperXPCClientProtocol
+            for line in text.components(separatedBy: .newlines) where !line.isEmpty {
+                proxy?.didReceiveOutput(line)
+            }
+        }
+        runLock.lock()
+        guard activeRun == nil else {
+            runLock.unlock()
             clientProxy?.didEncounterError("A run is already in progress.")
             return
         }
-        let executable = StateKeeperConstants.outsetExecutablePath
-        if let problem = Self.untrustedPathProblem(executable) {
-            clientProxy?.didEncounterError("Refusing to run outset: \(problem)")
-            clientProxy?.runDidComplete(success: false, exitCode: -1)
-            return
-        }
+        activeRun = run
+        runLock.unlock()
 
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: executable)
-        task.arguments = runMode.arguments
-        task.standardInput = FileHandle.nullDevice
-        // Outset writes through stdio, which a pipe makes fully buffered; without
-        // this its lines reach the window only when the run ends.
-        var environment = ProcessInfo.processInfo.environment
-        environment["NSUnbufferedIO"] = "YES"
-        task.environment = environment
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            let result = run.run()
+            runLock.lock()
+            activeRun = nil
+            runLock.unlock()
 
-        let pipe = Pipe()
-        task.standardOutput = pipe
-        task.standardError = pipe
-
-        process = task
-
-        // Stream output line by line on a background queue
-        let handle = pipe.fileHandleForReading
-        handle.readabilityHandler = { fileHandle in
-            let data = fileHandle.availableData
-            guard !data.isEmpty else {
-                fileHandle.readabilityHandler = nil
-                return
+            let proxy = connection.remoteObjectProxy as? HelperXPCClientProtocol
+            switch result {
+            case .finished(let status):
+                proxy?.runDidComplete(success: status == EXIT_SUCCESS, exitCode: status)
+            case .busy:
+                proxy?.didEncounterError("A run is already in progress.")
+                proxy?.runDidComplete(success: false, exitCode: -1)
             }
-            if let text = String(data: data, encoding: .utf8) {
-                for line in text.components(separatedBy: .newlines) where !line.isEmpty {
-                    clientProxy?.didReceiveOutput(line)
-                }
-            }
-        }
-
-        task.terminationHandler = { [weak self] proc in
-            handle.readabilityHandler = nil
-            let remaining = handle.readDataToEndOfFile()
-            if !remaining.isEmpty, let text = String(data: remaining, encoding: .utf8) {
-                for line in text.components(separatedBy: .newlines) where !line.isEmpty {
-                    clientProxy?.didReceiveOutput(line)
-                }
-            }
-            let exitCode = proc.terminationStatus
-            clientProxy?.runDidComplete(success: exitCode == 0, exitCode: exitCode)
-            self?.process = nil
-        }
-
-        do {
-            try task.run()
-        } catch {
-            clientProxy?.didEncounterError("Failed to launch outset: \(error.localizedDescription)")
-            clientProxy?.runDidComplete(success: false, exitCode: -1)
-            process = nil
         }
     }
 
     func stop() {
-        cancelRunningProcess()
+        cancelActiveRun()
     }
 
-    func cancelRunningProcess() {
-        process?.terminate()
-        process = nil
-    }
-
-    /// Root runs only a binary that root alone can change: the file and every
-    /// directory above it must be root-owned and not group- or world-writable,
-    /// and none of them a symlink. Returns the reason when that does not hold.
-    static func untrustedPathProblem(_ path: String) -> String? {
-        var current = URL(fileURLWithPath: path).standardized.path
-        while true {
-            var info = stat()
-            guard lstat(current, &info) == 0 else {
-                return "\(current) does not exist"
-            }
-            if (info.st_mode & S_IFMT) == S_IFLNK {
-                return "\(current) is a symbolic link"
-            }
-            if info.st_uid != 0 {
-                return "\(current) is not owned by root"
-            }
-            if info.st_mode & (S_IWGRP | S_IWOTH) != 0 {
-                return "\(current) is writable by users other than root"
-            }
-            if current == "/" { return nil }
-            current = (current as NSString).deletingLastPathComponent
-            if current.isEmpty { current = "/" }
-        }
+    func cancelActiveRun() {
+        runLock.lock()
+        let run = activeRun
+        runLock.unlock()
+        run?.cancel()
     }
 
     // MARK: - Preferences

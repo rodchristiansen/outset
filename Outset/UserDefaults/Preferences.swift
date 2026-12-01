@@ -35,8 +35,8 @@ struct OutsetPreferences: Codable {
 func writeOutsetPreferences(prefs: OutsetPreferences) {
     if debugMode { showPreferencePath("Stor") }
 
-    let defaults = UserDefaults.standard
-    let appID = Bundle.main.bundleIdentifier! as CFString
+    let defaults = outsetDefaults
+    let appID = outsetPreferencesDomain as CFString
 
     let mirror = Mirror(reflecting: prefs)
     for child in mirror.children {
@@ -74,7 +74,7 @@ func loadOutsetPreferences() -> OutsetPreferences {
         showPreferencePath("Load")
     }
 
-    let defaults = UserDefaults.standard
+    let defaults = outsetDefaults
     var outsetPrefs = OutsetPreferences()
 
     if isRoot {
@@ -117,7 +117,7 @@ func loadOutsetPreferences() -> OutsetPreferences {
 
 /// Whether a configuration profile sets this outset key.
 func preferenceIsManaged(_ key: String) -> Bool {
-    CFPreferencesAppValueIsForced(key as CFString, Bundle.main.bundleIdentifier! as CFString)
+    CFPreferencesAppValueIsForced(key as CFString, outsetPreferencesDomain as CFString)
 }
 
 /// The value a root run uses: the profile's value when the key is managed,
@@ -125,8 +125,8 @@ func preferenceIsManaged(_ key: String) -> Bool {
 func rootPreferenceValue(_ key: String) -> Any? {
     resolvePreferenceValue(
         isManaged: preferenceIsManaged(key),
-        managedValue: { CFPreferencesCopyAppValue(key as CFString, Bundle.main.bundleIdentifier! as CFString) },
-        systemValue: { CFPreferencesCopyValue(key as CFString, Bundle.main.bundleIdentifier! as CFString, kCFPreferencesAnyUser, kCFPreferencesAnyHost) }
+        managedValue: { CFPreferencesCopyAppValue(key as CFString, outsetPreferencesDomain as CFString) },
+        systemValue: { CFPreferencesCopyValue(key as CFString, outsetPreferencesDomain as CFString, kCFPreferencesAnyUser, kCFPreferencesAnyHost) }
     )
 }
 
@@ -172,14 +172,14 @@ func loadRunOncePlist(machineScoped: Bool = false) -> RunOnce {
         showPreferencePath("Load")
     }
 
-    let defaults = UserDefaults.standard
+    let defaults = outsetDefaults
     var runOnceKey = "run_once"
 
     if isRoot {
         if !machineScoped {
             runOnceKey += "-"+getConsoleUserInfo().username
         }
-        return CFPreferencesCopyValue(runOnceKey as CFString, Bundle.main.bundleIdentifier! as CFString, kCFPreferencesAnyUser, kCFPreferencesAnyHost) as? RunOnce ?? [:]
+        return CFPreferencesCopyValue(runOnceKey as CFString, outsetPreferencesDomain as CFString, kCFPreferencesAnyUser, kCFPreferencesAnyHost) as? RunOnce ?? [:]
     } else {
         return defaults.object(forKey: runOnceKey) as? RunOnce ?? [:]
     }
@@ -196,7 +196,7 @@ func writeRunOncePlist(runOnceData: RunOnce, machineScoped: Bool = false) {
         showPreferencePath("Stor")
     }
 
-    let defaults = UserDefaults.standard
+    let defaults = outsetDefaults
     var runOnceKey = "run_once"
 
     if isRoot {
@@ -205,7 +205,7 @@ func writeRunOncePlist(runOnceData: RunOnce, machineScoped: Bool = false) {
         }
         CFPreferencesSetValue(runOnceKey as CFString,
                               runOnceData as CFPropertyList,
-                              Bundle.main.bundleIdentifier! as CFString,
+                              outsetPreferencesDomain as CFString,
                               kCFPreferencesAnyUser,
                               kCFPreferencesAnyHost)
     } else {
@@ -216,10 +216,10 @@ func writeRunOncePlist(runOnceData: RunOnce, machineScoped: Bool = false) {
 func showPreferencePath(_ action: String) {
     var prefsPath: String
     if isRoot {
-        prefsPath = "/Library/Preferences".appending("/\(Bundle.main.bundleIdentifier!).plist")
+        prefsPath = "/Library/Preferences".appending("/\(outsetPreferencesDomain).plist")
     } else {
         let path = NSSearchPathForDirectoriesInDomains(.libraryDirectory, .userDomainMask, true)
-        prefsPath = path[0].appending("/Preferences").appending("/\(Bundle.main.bundleIdentifier!).plist")
+        prefsPath = path[0].appending("/Preferences").appending("/\(outsetPreferencesDomain).plist")
     }
     writeLog("\(action)ing preference file: \(prefsPath)", logLevel: .debug)
 }

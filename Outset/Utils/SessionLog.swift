@@ -381,8 +381,7 @@ final class OutsetSession {
     }
 }
 
-/// Ends the run's session. Registered with `atexit` so a run that leaves through
-/// `exit()` still closes its session.json rather than leaving it `running`.
+/// Closes the active session on both successful and failed runs.
 func finishOutsetSession() {
     currentSession?.finish()
     currentSession = nil

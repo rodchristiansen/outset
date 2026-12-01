@@ -40,7 +40,21 @@ func runShellCommandTracked(_ command: String,
     task.arguments = ["-c", cmd]
     task.standardOutput = outPipe
     task.standardError = errPipe
-    task.launch()
+    let control = manualRun
+    do {
+        if let control {
+            // Replace the shell with the script so Stop reaches the script process.
+            task.arguments = ["-c", "exec \"$@\"", "outset", command] + args
+            task.standardInput = FileHandle.nullDevice
+            try control.startScript(task)
+        } else {
+            try task.run()
+        }
+    } catch {
+        onError(error.localizedDescription)
+        return EXIT_FAILURE
+    }
+    defer { control?.scriptFinished(task) }
 
     processRef = task
 
@@ -91,7 +105,7 @@ func runShellCommandTracked(_ command: String,
     return task.terminationStatus
 }
 
-func runShellCommand(_ command: String, args: [String] = [], verbose: Bool = false) -> (output: String, error: String, exitCode: Int32) {
+func runShellCommand(_ command: String, args: [String] = [], verbose: Bool = false, interruptible: Bool = false) -> (output: String, error: String, exitCode: Int32) {
     // runs a shell command passed as an argument
     // If the verbose parameter is set to true, will log the command being run and its status when completed.
     // returns the output, error and exit code as a tuple.
@@ -116,7 +130,19 @@ func runShellCommand(_ command: String, args: [String] = [], verbose: Bool = fal
     task.arguments = arguments
     task.standardOutput = pipe
     task.standardError = errorpipe
-    task.launch()
+    let control = interruptible ? manualRun : nil
+    do {
+        if manualRun != nil { task.standardInput = FileHandle.nullDevice }
+        if let control {
+            task.arguments = ["-c", "exec \"$@\"", "outset", command] + args
+            try control.startScript(task)
+        } else {
+            try task.run()
+        }
+    } catch {
+        return ("", error.localizedDescription, EXIT_FAILURE)
+    }
+    defer { control?.scriptFinished(task) }
 
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     let errordata = errorpipe.fileHandleForReading.readDataToEndOfFile()
