@@ -4,9 +4,8 @@
 # so the window can run outset and write its preferences with no Login Items
 # approval. A package built without the window skips this step.
 
-LOG="/private/tmp/managedstatekeeper-postinstall.log"
 log() {
-    echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" | tee -a "${LOG}"
+    echo "$(date '+%Y-%m-%d %H:%M:%S') - $1"
 }
 
 TARGET="${3:-/}"
@@ -16,7 +15,7 @@ LABEL="io.macadmins.Outset.helper"
 HELPER_LD_PATH="${APP_PATH}/Contents/Library/LaunchDaemons/${LABEL}.plist"
 HELPER_SYSTEM_PLIST="${TARGET}/Library/LaunchDaemons/${LABEL}.plist"
 # launchd runs the helper from the boot volume.
-HELPER_BINARY="/Applications/Utilities/Managed State Keeper.app/Contents/MacOS/ManagedStateKeeperHelper"
+HELPER_BINARY="/Applications/Utilities/Managed State Keeper.app/Contents/MacOS/managedstatekeeper"
 # The window used to ship as its own package; its files now belong to this one.
 LEGACY_PKG_ID="io.macadmins.Outset.gui"
 MINIMUM_MACOS=14
@@ -48,31 +47,67 @@ if (( MAJOR < MINIMUM_MACOS )); then
     exit 0
 fi
 
-if [[ ! -f "${HELPER_LD_PATH}" ]]; then
-    log "ERROR: helper LaunchDaemon plist not found: ${HELPER_LD_PATH}"
+if [[ ! -x "${TARGET}${HELPER_BINARY}" ||
+      ! -f "${HELPER_LD_PATH}" ||
+      "$(/usr/libexec/PlistBuddy -c 'Print :Label' "${HELPER_LD_PATH}")" != "${LABEL}" ||
+      "$(/usr/libexec/PlistBuddy -c 'Print :BundleProgram' "${HELPER_LD_PATH}")" != Contents/MacOS/managedstatekeeper ||
+      "$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:1' "${HELPER_LD_PATH}")" != --helper ]]; then
+    log "ERROR: Missing app executable or invalid bundled job definition: ${HELPER_LD_PATH}"
     exit 1
 fi
 
-# The bundle's plist uses BundleProgram, which only SMAppService understands;
-# the system copy gets ProgramArguments instead.
-/bin/cp "${HELPER_LD_PATH}" "${HELPER_SYSTEM_PLIST}"
-/usr/libexec/PlistBuddy -c "Delete :BundleProgram" "${HELPER_SYSTEM_PLIST}" 2>/dev/null
-/usr/libexec/PlistBuddy -c "Add :ProgramArguments array" "${HELPER_SYSTEM_PLIST}" 2>/dev/null
-/usr/libexec/PlistBuddy -c "Add :ProgramArguments:0 string ${HELPER_BINARY}" "${HELPER_SYSTEM_PLIST}"
-/bin/chmod 644 "${HELPER_SYSTEM_PLIST}"
-/usr/sbin/chown root:wheel "${HELPER_SYSTEM_PLIST}"
+# Prepare the system copy in the destination directory so launchd sees a
+# complete, root-owned plist even if the upgrade is interrupted.
+stage=$(/usr/bin/mktemp -d "${HELPER_SYSTEM_PLIST:h}/.outset-helper.XXXXXX") || exit 1
+trap '/bin/rm -f "${stage}/${LABEL}.plist"; /bin/rmdir "${stage}"' EXIT
+plist="${stage}/${LABEL}.plist"
+if ! /bin/cp "${HELPER_LD_PATH}" "${plist}" ||
+   ! /usr/libexec/PlistBuddy -c "Delete :BundleProgram" "${plist}" ||
+   ! /usr/libexec/PlistBuddy -c "Set :ProgramArguments:0 ${HELPER_BINARY}" "${plist}" ||
+   ! /usr/bin/plutil -lint "${plist}" >/dev/null ||
+   ! /usr/sbin/chown root:wheel "${plist}" ||
+   ! /bin/chmod 644 "${plist}" ||
+   ! /bin/mv -f "${plist}" "${HELPER_SYSTEM_PLIST}"; then
+    log "ERROR: could not install ${HELPER_SYSTEM_PLIST}"
+    exit 1
+fi
 
 if [[ "${TARGET:-/}" != "/" ]]; then
     log "Installed to ${TARGET}; the helper loads at that volume's next start-up"
     exit 0
 fi
 
-/bin/launchctl bootout "system/${LABEL}" 2>/dev/null
-if output=$(/bin/launchctl bootstrap system "${HELPER_SYSTEM_PLIST}" 2>&1); then
-    log "Helper loaded: ${LABEL}"
-else
-    log "WARNING: launchctl bootstrap failed for ${LABEL}: ${output}"
+helper_ready() {
+    local job="$1"
+    [[ "${job}" == *"program = ${HELPER_BINARY}"$'\n'* &&
+       "${job}" == *"arguments = {"$'\n\t\t'"${HELPER_BINARY}"$'\n\t\t--helper\n\t}'* ]]
+}
+
+service="system/${LABEL}"
+if output=$(/bin/launchctl print "${service}" 2>/dev/null); then
+    if helper_ready "${output}"; then
+        log "Helper already loaded from ${HELPER_BINARY}"
+        exit 0
+    fi
+    if ! output=$(/bin/launchctl bootout "${service}" 2>&1) &&
+       /bin/launchctl print "${service}" >/dev/null 2>&1; then
+        log "ERROR: could not unload the old helper: ${output}"
+        exit 1
+    fi
 fi
 
-log "=== Managed State Keeper postinstall completed ==="
-exit 0
+# launchd may still be releasing the old service label after bootout.
+for attempt in {1..10}; do
+    output=$(/bin/launchctl bootstrap system "${HELPER_SYSTEM_PLIST}" 2>&1)
+    if job=$(/bin/launchctl print "${service}" 2>/dev/null) && helper_ready "${job}"; then
+        log "Helper loaded: ${LABEL}"
+        exit 0
+    fi
+    log "Helper registration attempt ${attempt} did not load the expected app command: ${output}"
+    if (( attempt < 10 )); then
+        /bin/sleep 1
+    fi
+done
+
+log "ERROR: could not register ${LABEL}"
+exit 1

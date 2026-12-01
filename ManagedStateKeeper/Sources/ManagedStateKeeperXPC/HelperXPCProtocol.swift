@@ -17,8 +17,6 @@ public enum StateKeeperConstants {
     public static let preferenceDomain = "io.macadmins.Outset"
     /// The signing identifier of the GUI. The helper accepts no other client.
     public static let appIdentifier = "io.macadmins.Outset.gui"
-    /// The outset engine, as the outset package installs it.
-    public static let outsetExecutablePath = "/usr/local/outset/Outset.app/Contents/MacOS/Outset"
     /// Where root runs of outset write their session directories. Root only.
     public static let logsDirectory = "/Library/Managed State/logs"
     /// Where user-context runs (login-every, login-once, on-demand) write theirs,

@@ -1,3 +1,10 @@
 #!/bin/sh
 
-/usr/local/outset/Outset.app/Contents/MacOS/Outset ${@}
+contents="/Applications/Utilities/Managed State Keeper.app/Contents"
+managed="$contents/MacOS/managedstatekeeper"
+version=$(/usr/bin/sw_vers -productVersion)
+if [ "${version%%.*}" -ge 14 ] && [ -x "$managed" ] &&
+   [ -f "$contents/Library/LaunchDaemons/io.macadmins.Outset.boot.plist" ]; then
+    exec "$managed" --cli "$@"
+fi
+exec /usr/local/outset/Outset.app/Contents/MacOS/Outset "$@"

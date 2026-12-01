@@ -6,6 +6,15 @@
 #  Created by Bart Reardon on 25/3/2023.
 #
 
+# The package lays down a compatibility wrapper on every install. Remove
+# only our symlink first so an upgrade cannot write through it into the app.
+target="${3%/}"
+outset_link="${target}/usr/local/outset/outset"
+if [[ -L "${outset_link}" &&
+      "$(/usr/bin/readlink "${outset_link}")" == "/Applications/Utilities/Managed State Keeper.app/Contents/MacOS/managedstatekeeper" ]]; then
+    /bin/rm -f "${outset_link}" || exit 1
+fi
+
 ## Process legacy launchd items if upgrading from outset 3.0.3 or earlier
 
 LD_ROOT="/Library/LaunchDaemons"

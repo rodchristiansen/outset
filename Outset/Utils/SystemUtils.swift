@@ -10,15 +10,20 @@ import SystemConfiguration
 import IOKit
 import CoreFoundation
 
+enum OutsetRunError: Error {
+    case missingPayloadDirectory(String)
+    case requiresRoot
+}
+
 enum Action {
     case enable
     case disable
 }
 
-func ensureRoot(_ reason: String) {
+func ensureRoot(_ reason: String) throws {
     if !isRoot {
         writeLog("Must be root to \(reason)", logLevel: .error)
-        exit(1)
+        throw OutsetRunError.requiresRoot
     }
 }
 
@@ -51,7 +56,7 @@ func loginWindowUpdateState(_ action: Action) {
 }
 
 @discardableResult
-func runIf(_ condition: Bool, _ action: () -> Void) -> Bool {
-    if condition { action() }
+func runIf(_ condition: Bool, _ action: () throws -> Void) rethrows -> Bool {
+    if condition { try action() }
     return condition
 }

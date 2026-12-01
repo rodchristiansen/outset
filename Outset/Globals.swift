@@ -12,7 +12,20 @@ import OSLog
 // Clean this bit up and make it less C-ish and more Swifty
 
 let author = "Bart Reardon - Adapted from outset by Joseph Chilcote (chilcote@gmail.com) https://github.com/chilcote/outset"
-let outsetVersion: AnyObject = Bundle.main.infoDictionary!["CFBundleShortVersionString"] as AnyObject
+let outsetVersion: String = {
+    let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development"
+#if MANAGED_STATE_KEEPER
+    if let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String, !build.isEmpty {
+        return "\(version).\(build)"
+    }
+#endif
+    return version
+}()
+
+// The Managed app has its own signing/bundle identity. Outset settings and
+// on-disk records stay in the historical engine domain across the upgrade.
+let outsetPreferencesDomain = "io.macadmins.Outset"
+let outsetDefaults = UserDefaults(suiteName: outsetPreferencesDomain)!
 
 // Outset specific directories
 let outsetDirectory = "/usr/local/outset/"
@@ -28,8 +41,7 @@ let defaultWaitForNetwork: Bool = false
 let defaultNetworkTimeout: Int = 180
 
 // Log Stuff
-let bundleID = Bundle.main.bundleIdentifier ?? "io.macadmins.Outset"
-let osLog = OSLog(subsystem: bundleID, category: "main")
+let osLog = OSLog(subsystem: outsetPreferencesDomain, category: "main")
 // We could make these availab as preferences perhaps
 let logFileName = "outset.log"
 // Logs are split by context. A root run logs under the managed log directory,
@@ -61,8 +73,6 @@ var logFilePath: String {
     }
     return logDirectory + "/" + logFileName
 }
-
-let scriptPayloads = getScriptPayloads()
 
 enum Trigger: String {
     case onDemand = "/private/tmp/.io.macadmins.outset.ondemand.launchd"
@@ -117,10 +127,10 @@ enum PayloadType {
     // Static property for the base directory, allowing dynamic updates
     private static var outsetDirectory: String {
         get {
-            return UserDefaults.standard.string(forKey: "outsetDirectory") ?? "/usr/local/outset/"
+            return outsetDefaults.string(forKey: "outsetDirectory") ?? "/usr/local/outset/"
         }
         set {
-            UserDefaults.standard.set(newValue, forKey: "outsetDirectory")
+            outsetDefaults.set(newValue, forKey: "outsetDirectory")
         }
     }
 

@@ -175,7 +175,7 @@ func checksumLoadApprovedFiles() -> [String: String] {
     // imports the list of file hashes that are approved to run
     var outsetFileHashList = FileHashes()
 
-    let defaults = UserDefaults.standard
+    let defaults = outsetDefaults
     let hashes = defaults.object(forKey: "sha256sum")
 
     if let data = hashes as? [String: String] {

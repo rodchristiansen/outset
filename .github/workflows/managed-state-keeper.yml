@@ -4,11 +4,15 @@ on:
   pull_request:
     paths:
       - 'ManagedStateKeeper/**'
+      - 'Package.swift'
+      - 'Outset/**'
       - '.github/workflows/managed-state-keeper.yml'
   push:
     branches: [main]
     paths:
       - 'ManagedStateKeeper/**'
+      - 'Package.swift'
+      - 'Outset/**'
 
 jobs:
   test:

@@ -11,6 +11,14 @@ LD_ROOT="/Library/LaunchDaemons"
 LA_ROOT="/Library/LaunchAgents"
 
 APP_PATH="/usr/local/outset/Outset.app"
+ENGINE="Outset"
+managed_app="/Applications/Utilities/Managed State Keeper.app"
+if [[ "${macos_version%%.*}" -ge 14 &&
+      -x "${managed_app}/Contents/MacOS/managedstatekeeper" &&
+      -f "${managed_app}/Contents/Library/LaunchDaemons/io.macadmins.Outset.boot.plist" ]]; then
+    APP_PATH="$managed_app"
+    ENGINE="managedstatekeeper"
+fi
 APP_ROOT="${APP_PATH}/Contents"
 
 # register the app bundle
@@ -47,54 +55,140 @@ if [ ${managed_log_dir_ok} -eq 1 ] && [ -d "${LEGACY_LOG_DIR}" ] && [ ! -L "${LE
     /bin/rmdir "${LEGACY_LOG_DIR}" 2>/dev/null
 fi
 
-# run boot argument - creates necessary paths and folders, and as root locks
-# the managed log directory and everything in it
-"${APP_PATH}/Contents/MacOS/Outset" --boot
-
-### Commented out for now until issues with SMAppService are sorted
-# Check if the macOS version is 13 or newer. If so, we don't need to load the launchd plists manually.
-#if [[ $(echo "${macos_version}" | cut -d'.' -f1) -ge 13 ]]; then
-#    # register the agents
-#    "${APP_PATH}/Contents/MacOS/Outset" --enable-services
-#
-#    # issue with ServiceManagement in that login-window agents don't get loaded so we'll copy that one over manually
-#    cp "${APP_ROOT}/${LA_ROOT}/io.macadmins.outset.login-window.plist" "${LA_ROOT}"
-#    exit 0
-#fi
-###
+# Managed State Keeper lets launchd start boot payloads through RunAtLoad or
+# kickstart. The legacy installer still invokes the command directly.
+if [[ "$ENGINE" != managedstatekeeper ]]; then
+    if /bin/launchctl print system/io.macadmins.Outset.boot 2>/dev/null |
+       /usr/bin/awk '$1 == "pid" && $2 == "=" && $3 ~ /^[1-9][0-9]*$/ { running = 1 } END { exit !running }'; then
+        echo "Outset's boot job is already running. Skipping the installer's boot command."
+    else
+        "${APP_ROOT}/MacOS/$ENGINE" --boot
+    fi
+fi
 
 ## LaunchDaemons
 DAEMONS=(
-  "${LD_ROOT}/io.macadmins.outset.boot.plist"
-  "${LD_ROOT}/io.macadmins.outset.cleanup.plist"
-  "${LD_ROOT}/io.macadmins.outset.login-privileged.plist"
-  "${LD_ROOT}/io.macadmins.outset.on-demand-privileged.plist"
+  "${LD_ROOT}/io.macadmins.Outset.boot.plist"
+  "${LD_ROOT}/io.macadmins.Outset.cleanup.plist"
+  "${LD_ROOT}/io.macadmins.Outset.login-privileged.plist"
+  "${LD_ROOT}/io.macadmins.Outset.on-demand-privileged.plist"
 )
 
 ## LaunchAgents
 AGENTS=(
-  "${LA_ROOT}/io.macadmins.outset.login.plist"
-  "${LA_ROOT}/io.macadmins.outset.on-demand.plist"
-  "${LA_ROOT}/io.macadmins.outset.login-window.plist"
+  "${LA_ROOT}/io.macadmins.Outset.login.plist"
+  "${LA_ROOT}/io.macadmins.Outset.on-demand.plist"
+  "${LA_ROOT}/io.macadmins.Outset.login-window.plist"
 )
 
+# Service Management can't register the LoginWindow job from the installer
+# session. Keep system launchd jobs in their original domains and copy their
+# definitions from the selected app. The bundled form uses a relative program.
+install_job() {
+    local destination="$1" source="${APP_ROOT}$1" stage plist label role
+    label="${destination:t:r}"
+    role="--${label#io.macadmins.Outset.}"
+    if [[ "$ENGINE" != "managedstatekeeper" ]]; then
+        /bin/cp "$source" "$destination"
+        return $?
+    fi
+
+    if [[ "$(/usr/libexec/PlistBuddy -c 'Print :Label' "$source")" != "$label" ||
+          "$(/usr/libexec/PlistBuddy -c 'Print :BundleProgram' "$source")" != Contents/MacOS/managedstatekeeper ||
+          "$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:1' "$source")" != "$role" ]]; then
+        echo "Invalid bundled job definition: $source" >&2
+        return 1
+    fi
+    if [[ "$role" == --boot && "$(/usr/libexec/PlistBuddy -c 'Print :RunAtLoad' "$source")" != true ]]; then
+        echo "The bundled boot job must run when loaded: $source" >&2
+        return 1
+    fi
+    stage=$(/usr/bin/mktemp -d "${destination:h}/.outset.XXXXXX") || return 1
+    plist="$stage/${destination:t}"
+    if ! /bin/cp "$source" "$plist" ||
+       ! /usr/libexec/PlistBuddy -c 'Delete :BundleProgram' "$plist" ||
+       ! /usr/libexec/PlistBuddy -c "Set :ProgramArguments:0 ${APP_ROOT}/MacOS/$ENGINE" "$plist" ||
+       ! /usr/bin/plutil -lint "$plist" >/dev/null ||
+       ! /usr/sbin/chown root:wheel "$plist" ||
+       ! /bin/chmod 644 "$plist" ||
+       ! /bin/mv -f "$plist" "$destination"; then
+        /bin/rm -f "$plist"
+        /bin/rmdir "$stage"
+        return 1
+    fi
+    /bin/rmdir "$stage"
+}
+
+managed_job_ready() {
+    local job="$1" executable="${APP_ROOT}/MacOS/$ENGINE" role="$2"
+    [[ "$job" == *"program = ${executable}"$'\n'* &&
+       "$job" == *"arguments = {"$'\n\t\t'"${executable}"$'\n\t\t'"${role}"$'\n\t}'* ]]
+}
+
+reload_managed_daemon() {
+    local plist="$1" label role job state attempt output
+    label=$(/usr/libexec/PlistBuddy -c 'Print :Label' "$plist") || return 1
+    role="--${label#io.macadmins.Outset.}"
+    if job=$(/bin/launchctl print "system/$label" 2>/dev/null); then
+        if managed_job_ready "$job" "$role"; then
+            if [[ "$role" == --boot ]]; then
+                # No -k: launchd reuses an instance already in progress.
+                /bin/launchctl kickstart "system/$label" || return 1
+            fi
+            return 0
+        fi
+        state=$(printf '%s\n' "$job" | /usr/bin/awk '/^[[:space:]]*state = / {print $3; exit}')
+        if [[ "$state" == running ]]; then
+            echo "$label is running. The new definition will take effect at the next boot."
+            return 0
+        fi
+        /bin/launchctl bootout "system/$label" || return 1
+    fi
+
+    for attempt in {1..10}; do
+        output=$(/bin/launchctl bootstrap system "$plist" 2>&1)
+        job=$(/bin/launchctl print "system/$label" 2>/dev/null)
+        if managed_job_ready "$job" "$role"; then
+            return 0
+        fi
+        echo "$label: registration attempt $attempt did not load the expected app command: $output" >&2
+        if (( attempt < 10 )); then /bin/sleep 1; fi
+    done
+    echo "Could not load $label from $plist" >&2
+    return 1
+}
+
 for daemon in ${DAEMONS}; do
-    cp "${APP_ROOT}/${daemon}" "${LD_ROOT}"
-    if [ -e "${daemon}" ]; then
-        /bin/launchctl bootstrap system "${daemon}"
+    install_job "$daemon" || exit 1
+    if [[ "$ENGINE" == "managedstatekeeper" ]]; then
+        reload_managed_daemon "$daemon" || exit 1
+    else
+        /bin/launchctl bootstrap system "$daemon"
     fi
 done
 
 for agent in ${AGENTS}; do
-    cp "${APP_ROOT}/${agent}" "${LA_ROOT}"
-    echo ${agent}
+    install_job "$agent" || exit 1
 done
 
-# Managed State Keeper ships in this package: install its privileged helper.
-# A failure there is logged but leaves the outset install itself successful.
+# Register the bundled privileged service. Let PackageKit report a failure
+# so a successful package receipt cannot mask a missing service.
 MSK_POSTINSTALL="${0:A:h}/managedstatekeeper-postinstall"
 if [ -x "${MSK_POSTINSTALL}" ]; then
-    "${MSK_POSTINSTALL}" "$@" || echo "Managed State Keeper helper setup failed; see /private/tmp/managedstatekeeper-postinstall.log"
+    "${MSK_POSTINSTALL}" "$@" || exit 1
+fi
+
+# The payload ships the wrapper for older Macs. On supported Macs the command
+# name selects CLI mode in the bundled executable, including with no options.
+if [[ "$ENGINE" == managedstatekeeper ]]; then
+    link_stage=$(/usr/bin/mktemp -d /usr/local/outset/.managedstatekeeper.XXXXXX) || exit 1
+    if ! /bin/ln -s "${APP_ROOT}/MacOS/$ENGINE" "$link_stage/outset" ||
+       ! /bin/mv -fh "$link_stage/outset" /usr/local/outset/outset; then
+        /bin/rm -f "$link_stage/outset"
+        /bin/rmdir "$link_stage"
+        exit 1
+    fi
+    /bin/rmdir "$link_stage"
 fi
 
 exit 0

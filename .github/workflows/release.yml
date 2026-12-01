@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - 'v*'
+      - 'pilot-v*'
   workflow_dispatch:
 
 permissions:
@@ -36,7 +37,14 @@ jobs:
 
       - name: Version from tag
         id: ver
-        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+        run: |
+          version="${GITHUB_REF_NAME#pilot-}"
+          version="${version#v}"
+          if [[ "$GITHUB_REF_NAME" == pilot-v* && ! "$version" =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]{4}$ ]]; then
+            echo "Expected pilot-vYYYY.MM.DD.HHMM, got $GITHUB_REF_NAME" >&2
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_OUTPUT"
 
       # The bundle carries the tag as its version so the installer replaces an
       # older Outset.app, including upstream builds, instead of skipping it.
@@ -45,7 +53,7 @@ jobs:
           VERSION: ${{ steps.ver.outputs.VERSION }}
         run: |
           xcodebuild -project Outset.xcodeproj -scheme "Outset App Bundle" -configuration Release \
-            -derivedDataPath ./build \
+            -derivedDataPath ./build -arch arm64 \
             CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
             MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$VERSION" \
             clean build
@@ -73,13 +81,15 @@ jobs:
             build/Build/Products/Release/Outset.app \
             "ManagedStateKeeper/build/pkg-root/Applications/Utilities/Managed State Keeper.app" \
             artifacts
-          pkgutil --payload-files "artifacts/Outset-${VERSION}.pkg" \
-            | grep -x "./Applications/Utilities/Managed State Keeper.app/Contents/MacOS/ManagedStateKeeperHelper" >/dev/null
+          app_executables=$(pkgutil --payload-files "artifacts/Outset-${VERSION}.pkg" | grep "/Managed State Keeper.app/Contents/MacOS/" | grep -v "/[.]_")
+          test "$app_executables" = './Applications/Utilities/Managed State Keeper.app/Contents/MacOS/managedstatekeeper'
           shasum -a 256 "artifacts/Outset-${VERSION}.pkg" > "artifacts/Outset-${VERSION}.pkg.sha256"
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
+          prerelease: ${{ startsWith(github.ref, 'refs/tags/pilot-v') && 'true' || '' }}
+          make_latest: ${{ startsWith(github.ref, 'refs/tags/pilot-v') && 'false' || '' }}
           name: Outset ${{ steps.ver.outputs.VERSION }}
           body: Unsigned package built from this tag. It installs outset and the Managed State Keeper window with its helper. Sign and notarize it with your own Developer ID before deployment; the Managed State Keeper helper refuses every client until it is signed.
           files: |

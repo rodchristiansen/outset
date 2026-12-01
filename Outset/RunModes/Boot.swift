@@ -27,7 +27,7 @@ import Foundation
 ///   process, and may update the login window state temporarily during execution.
 ///
 /// - SeeAlso: `processItems(_:)`, `scriptPayloads.processPayloadScripts(ofType:)`
-func processBootTasks(prefs: OutsetPreferences) {
+func processBootTasks(prefs: OutsetPreferences) throws {
     writeLog("Processing scheduled runs for boot", logLevel: .info)
     ensureWorkingFolders()
 
@@ -39,28 +39,32 @@ func processBootTasks(prefs: OutsetPreferences) {
     var loginWindowDisabled = false
     var continueFirstBoot = true
 
+    defer {
+        if loginWindowDisabled {
+            loginWindowUpdateState(.enable)
+        }
+    }
+
     if prefs.waitForNetwork {
         loginWindowUpdateState(.disable)
         loginWindowDisabled = true
         continueFirstBoot = waitForNetworkUp(timeout: Double(prefs.networkTimeout))
     }
     
+    guard manualRun?.isCancelled != true else { return }
     if continueFirstBoot {
+        let scriptPayloads = getScriptPayloads()
         let ranBootOnce = scriptPayloads.processPayloadScripts(ofType: .bootOnce, consoleUser: "")
         let ranBootEvery = scriptPayloads.processPayloadScripts(ofType: .bootEvery, consoleUser: "")
         
         if !(ranBootOnce || bootOnceDir.isEmpty) {
-            processItems(.bootOnce, consoleUser: "", deleteItems: true)
+            try processItems(.bootOnce, consoleUser: "", deleteItems: true)
         }
         
         if !(ranBootEvery || bootEveryDir.isEmpty) {
-            processItems(.bootEvery, consoleUser: "")
+            try processItems(.bootEvery, consoleUser: "")
         }
-        
-        if loginWindowDisabled {
-            loginWindowUpdateState(.enable)
-        }
-        
+
     } else {
         writeLog("Unable to connect to network. Skipping boot scripts...", logLevel: .error)
     }

@@ -14,12 +14,12 @@ import Foundation
 ///   - action: The closure to execute if the user is **not** ignored.
 /// - Returns: `true` if the action was run, `false` if skipped.
 @discardableResult
-func runIfNotIgnoredUser(consoleUser: String, prefs: OutsetPreferences, action: () -> Void) -> Bool {
+func runIfNotIgnoredUser(consoleUser: String, prefs: OutsetPreferences, action: () throws -> Void) rethrows -> Bool {
     if prefs.ignoredUsers.contains(consoleUser) {
         writeLog("User \(consoleUser) is in the ignored list. Skipping.", logLevel: .debug)
         return false
     }
-    action()
+    try action()
     return true
 }
 
@@ -34,13 +34,13 @@ func runIfNotIgnoredUser(consoleUser: String, prefs: OutsetPreferences, action: 
 /// - Parameter payload: The `ScriptPayloads` instance containing available scripts.
 ///
 /// - Note: All actions are logged at `.info` level.
-func processLoginWindowTasks(payload: ScriptPayloads) {
+func processLoginWindowTasks(payload: ScriptPayloads) throws {
     writeLog("Processing scheduled runs for login window", logLevel: .info)
     let processedLoginWindowPayloads = payload.processPayloadScripts(ofType: .loginWindow, consoleUser: "")
     let loginWindowDir = PayloadType.loginWindow
 
     if !(processedLoginWindowPayloads || loginWindowDir.isEmpty) {
-        processItems(.loginWindow, consoleUser: "")
+        try processItems(.loginWindow, consoleUser: "")
     }
 }
 
@@ -60,7 +60,7 @@ func processLoginWindowTasks(payload: ScriptPayloads) {
 ///     override data, and other configuration.
 ///
 /// - Note: All actions are logged at `.info` level.
-func processLoginTasks(consoleUser: String, payload: ScriptPayloads, prefs: OutsetPreferences) {
+func processLoginTasks(consoleUser: String, payload: ScriptPayloads, prefs: OutsetPreferences) throws {
     writeLog("Processing scheduled runs for login", logLevel: .info)
     let onceDir = PayloadType.loginOnce
     let everyDir = PayloadType.loginEvery
@@ -75,11 +75,11 @@ func processLoginTasks(consoleUser: String, payload: ScriptPayloads, prefs: Outs
         let processedLoginPayloads = payload.processPayloadScripts(ofType: .loginEvery, consoleUser: consoleUser)
         
         if !(processedLoginOncePayloads || onceDir.isEmpty) {
-            processItems(.loginOnce, consoleUser: consoleUser, once: true, override: prefs.overrideLoginOnce)
+            try processItems(.loginOnce, consoleUser: consoleUser, once: true, override: prefs.overrideLoginOnce)
         }
         
         if !(processedLoginPayloads || everyDir.isEmpty) {
-            processItems(.loginEvery, consoleUser: consoleUser)
+            try processItems(.loginEvery, consoleUser: consoleUser)
         }
         
         let hasPrivilegedPayloads = payload.loginPrivilegedOnceScripts != nil || payload.loginPrivilegedEveryScripts != nil
@@ -105,7 +105,7 @@ func processLoginTasks(consoleUser: String, payload: ScriptPayloads, prefs: Outs
 ///     override data, and other configuration.
 ///
 /// - Note: All actions are logged at `.info` level.
-func processLoginPrivilegedTasks(consoleUser: String, payload: ScriptPayloads, prefs: OutsetPreferences) {
+func processLoginPrivilegedTasks(consoleUser: String, payload: ScriptPayloads, prefs: OutsetPreferences) throws {
     writeLog("Processing scheduled runs for privileged login", logLevel: .info)
     let onceDir = PayloadType.loginPrivilegedOnce
     let everyDir = PayloadType.loginPrivilegedEvery
@@ -114,16 +114,16 @@ func processLoginPrivilegedTasks(consoleUser: String, payload: ScriptPayloads, p
         pathCleanup(Trigger.loginPrivileged.path)
     }
     
-    runIfNotIgnoredUser(consoleUser: consoleUser, prefs: prefs) {
+    try runIfNotIgnoredUser(consoleUser: consoleUser, prefs: prefs) {
         let processedLoginPrivilegedOncePayloads = payload.processPayloadScripts(ofType: .loginPrivilegedOnce, consoleUser: consoleUser, runOnceData: prefs.overrideLoginOnce)
         let processedLoginPrivilegedEveryPayloads = payload.processPayloadScripts(ofType: .loginPrivilegedEvery, consoleUser: consoleUser)
         
         if !(processedLoginPrivilegedOncePayloads || onceDir.isEmpty) {
-            processItems(.loginPrivilegedOnce, consoleUser: consoleUser, once: true, override: prefs.overrideLoginOnce)
+            try processItems(.loginPrivilegedOnce, consoleUser: consoleUser, once: true, override: prefs.overrideLoginOnce)
         }
         
         if !(processedLoginPrivilegedEveryPayloads || everyDir.isEmpty) {
-            processItems(.loginPrivilegedEvery, consoleUser: consoleUser)
+            try processItems(.loginPrivilegedEvery, consoleUser: consoleUser)
         }
     }
 }
@@ -138,15 +138,15 @@ func processLoginPrivilegedTasks(consoleUser: String, payload: ScriptPayloads, p
 ///   - prefs: The `OutsetPreferences` object containing ignored user lists.
 ///
 /// - Note: All actions are logged at `.info` level.
-func processLoginEveryTasks(consoleUser: String, payload: ScriptPayloads, prefs: OutsetPreferences) {
+func processLoginEveryTasks(consoleUser: String, payload: ScriptPayloads, prefs: OutsetPreferences) throws {
     writeLog("Processing scripts in login-every", logLevel: .info)
     let everyDir = PayloadType.loginEvery
     
-    runIfNotIgnoredUser(consoleUser: consoleUser, prefs: prefs) {
+    try runIfNotIgnoredUser(consoleUser: consoleUser, prefs: prefs) {
         let processedLogonPayloads = payload.processPayloadScripts(ofType: .loginEvery, consoleUser: consoleUser)
         
         if !(processedLogonPayloads || everyDir.isEmpty) {
-            processItems(.loginEvery, consoleUser: consoleUser)
+            try processItems(.loginEvery, consoleUser: consoleUser)
         }
     }
 }
@@ -163,15 +163,15 @@ func processLoginEveryTasks(consoleUser: String, payload: ScriptPayloads, prefs:
 ///     and override data.
 ///
 /// - Note: All actions are logged at `.info` level.
-func processLoginOnceTasks(consoleUser: String, payload: ScriptPayloads, prefs: OutsetPreferences) {
+func processLoginOnceTasks(consoleUser: String, payload: ScriptPayloads, prefs: OutsetPreferences) throws {
     writeLog("Processing scripts in login-once", logLevel: .info)
     let onceDir = PayloadType.loginOnce
     
-    runIfNotIgnoredUser(consoleUser: consoleUser, prefs: prefs) {
+    try runIfNotIgnoredUser(consoleUser: consoleUser, prefs: prefs) {
         let processedLogonPayloads = payload.processPayloadScripts(ofType: .loginOnce, consoleUser: consoleUser)
         
         if !(processedLogonPayloads || onceDir.isEmpty) {
-            processItems(.loginOnce, consoleUser: consoleUser, once: true, override: prefs.overrideLoginOnce)
+            try processItems(.loginOnce, consoleUser: consoleUser, once: true, override: prefs.overrideLoginOnce)
         }
     }
 }
