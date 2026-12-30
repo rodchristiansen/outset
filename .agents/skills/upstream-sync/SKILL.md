@@ -274,7 +274,8 @@ Upstream's release tags are kept in the fork as references, under two rules.
 After the merge, run `status` again. It lists the upstream tags the fork
 lacks in two groups: those already contained in `origin/main`, which may be
 pushed, and those to leave alone ("not merged yet - do not push", or not an
-upstream release tag at all).
+upstream release tag at all, or a tag shaped like the fork's own
+`vYYYY.MM.DD.HHMM` releases, which would start a release if it were pushed).
 
 ```
 .agents/skills/upstream-sync/sync status
@@ -356,6 +357,8 @@ The release workflow stops, and publishes nothing, when any of these fail:
 
 - the run was not started by a tag named `vYYYY.MM.DD.HHMM` or
   `pilot-vYYYY.MM.DD.HHMM` (checked first, before the checkout);
+- the tagged commit is not on the fork's default branch, so a release is
+  only ever built from merged code;
 - `.agents/upstream.json` lacks a repository, a tag or a full commit sha, or
   any of them holds anything but the plain characters described above;
 - a hostile tag, commit or repository is not refused, or an unmerged upstream

@@ -43,14 +43,17 @@ plain_name() {
     [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ && "$1" != *..* && "$1" != *. ]]
 }
 
-# An upstream release tag, such as v4.3.0.22031.
-upstream_version_tag() {
-    [[ "$1" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+){0,2}$ ]]
+# The shape of the fork's own release tags, vYYYY.MM.DD.HHMM, with or without
+# pilot- in front. Pushing a tag of this shape to the fork starts a release,
+# whoever made it, so no upstream tag of this shape is ever handled here.
+fork_release_tag() {
+    [[ "$1" =~ ^(pilot-)?v[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]{4}$ ]]
 }
 
-# One of the fork's own release tags, vYYYY.MM.DD.HHMM. Pushing one starts a release.
-fork_release_tag() {
-    [[ "$1" =~ ^(pilot-)?v20[0-9]{2}\.[0-9]{2}\.[0-9]{2}\.[0-9]{4}$ ]]
+# An upstream release tag, such as v4.3.0.22031: a version number, and not
+# anything shaped like a fork release.
+upstream_version_tag() {
+    [[ "$1" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+){0,2}$ ]] && ! fork_release_tag "$1"
 }
 
 upstream_repo=$(field repository)
@@ -117,7 +120,7 @@ upstream_tag_commit() {
 latest_release_tag() {
     local name
     while IFS= read -r name; do
-        if plain_name "$name" && upstream_version_tag "$name" && ! fork_release_tag "$name"; then
+        if plain_name "$name" && upstream_version_tag "$name"; then
             printf '%s\n' "$name"
             return 0
         fi
@@ -159,7 +162,9 @@ status() {
         <(git ls-remote --tags origin | awk '{print $2}' | grep -v '\^{}$' | sed 's|^refs/tags/||' | sort))
     while IFS= read -r tag; do
         [ -n "$tag" ] || continue
-        if ! plain_name "$tag" || ! upstream_version_tag "$tag" || fork_release_tag "$tag"; then
+        if fork_release_tag "$tag"; then
+            held="$held  $tag    shaped like a fork release, would start one - do not push"$'\n'
+        elif ! plain_name "$tag" || ! upstream_version_tag "$tag"; then
             held="$held  $tag    not an upstream release tag - do not push"$'\n'
         elif commit=$(upstream_tag_commit "$tag") && git merge-base --is-ancestor "$commit" "$ORIGIN_REF"; then
             ready="$ready  $tag"$'\n'
@@ -188,8 +193,8 @@ status() {
 start() {
     local tag="${1:-}"
     [ -n "$tag" ] || usage 1
-    if ! plain_name "$tag" || ! upstream_version_tag "$tag" || fork_release_tag "$tag"; then
-        echo "That is not an upstream release tag (expected a name like v4.3.0.22031); nothing was done." >&2
+    if ! plain_name "$tag" || ! upstream_version_tag "$tag"; then
+        echo "That is not an upstream release tag (expected a name like v4.3.0.22031, and never the fork's own vYYYY.MM.DD.HHMM form); nothing was done." >&2
         exit 1
     fi
     prepare_upstream

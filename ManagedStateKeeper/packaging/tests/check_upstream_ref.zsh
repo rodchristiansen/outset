@@ -98,7 +98,7 @@ done
 # The sync helper refuses the same kind of argument before it touches git,
 # and refuses a fork release name, which would start a release if pushed.
 branches_before="$(/usr/bin/git -C "${REPO_ROOT}" branch --list 'sync/*')"
-for tag in "v1; touch ${MARKER}" "v1 2" "v1'x" "-v1" "--upload-pack=touch ${MARKER}" "v2026.10.13.0103" "pilot-v2026.12.01.1540" "v4.0-Beta-1" "main"; do
+for tag in "v1; touch ${MARKER}" "v1 2" "v1'x" "-v1" "--upload-pack=touch ${MARKER}" "v2026.10.13.0103" "pilot-v2026.12.01.1540" "v1999.12.31.2359" "v4.0-Beta-1" "main"; do
     check "sync start refused: ${(q+)tag[1,40]}" \
         '! (cd "${REPO_ROOT}" && "${SYNC}" start "${tag}") >/dev/null 2>&1 && [[ ! -e "${MARKER}" ]]'
 done
@@ -126,7 +126,9 @@ done
 #   - upstream has tags named "main" and "origin/main" on its unmerged commit,
 #     and a branch named like its merged release tag;
 #   - the fork's clone has a local tag with the unmerged release's name,
-#     pointing at a commit the fork's main does contain.
+#     pointing at a commit the fork's main does contain;
+#   - upstream has tags shaped like a fork release, on a commit the fork's
+#     main does contain. Pushed to the fork, one would start a release.
 G=(/usr/bin/git -c user.name=test -c user.email=test@example.invalid -c init.defaultBranch=main -c commit.gpgsign=false -c tag.gpgsign=false)
 SCRATCH="${WORK}/scratch"
 /bin/mkdir -p "${SCRATCH}/example"
@@ -135,9 +137,11 @@ print one > "${SCRATCH}/up/file"
 "${G[@]}" -C "${SCRATCH}/up" add file
 "${G[@]}" -C "${SCRATCH}/up" commit -q -m one
 "${G[@]}" -C "${SCRATCH}/up" tag v1.0.0
+"${G[@]}" -C "${SCRATCH}/up" tag v2031.01.02.0304
+"${G[@]}" -C "${SCRATCH}/up" tag pilot-v2031.01.02.0304
 merged_commit="$("${G[@]}" -C "${SCRATCH}/up" rev-parse HEAD)"
 "${G[@]}" clone -q --bare "${SCRATCH}/up" "${SCRATCH}/example/fork.git"
-"${G[@]}" -C "${SCRATCH}/example/fork.git" tag -d v1.0.0 >/dev/null
+"${G[@]}" -C "${SCRATCH}/example/fork.git" tag -d v1.0.0 v2031.01.02.0304 pilot-v2031.01.02.0304 >/dev/null
 print two > "${SCRATCH}/up/file"
 "${G[@]}" -C "${SCRATCH}/up" commit -q -am two
 unmerged_commit="$("${G[@]}" -C "${SCRATCH}/up" rev-parse HEAD)"
@@ -171,6 +175,10 @@ check "scratch: unmerged release held although a local tag of its name is merged
     '[[ "${held}" == *"v2.0.0    not merged yet - do not push"* ]]'
 check "scratch: upstream tags named main and origin/main are held" \
     '[[ "${held}" == *"main    not an upstream release tag - do not push"* && "${held}" == *"origin/main    not an upstream release tag - do not push"* ]]'
+check "scratch: date-shaped upstream tags on a merged commit are held, not pushable" \
+    '[[ "${ready}" != *2031* && "${held}" == *"v2031.01.02.0304    shaped like a fork release, would start one - do not push"* && "${held}" == *"pilot-v2031.01.02.0304    shaped like a fork release"* ]]'
+check "scratch: sync start refuses a date-shaped upstream tag" \
+    '! (cd "${SCRATCH}/clone" && "${SYNC}" start v2031.01.02.0304) >/dev/null 2>&1 && ! (cd "${SCRATCH}/clone" && "${SYNC}" start pilot-v2031.01.02.0304) >/dev/null 2>&1 && [[ -z "$("${C[@]}" branch --list "sync/*")" ]]'
 check "scratch: upstream branch named like a tag did not change the merged release" \
     '[[ "${report}" == *"Latest upstream tag in origin/main: v1.0.0"* ]]'
 check "scratch: upstream tags stay out of refs/tags" \

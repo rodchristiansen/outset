@@ -32,6 +32,28 @@ jobs:
           echo "VERSION=${BASH_REMATCH[2]}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # A release is built only from a commit that is on the default branch,
+      # so only code that went through a pull request. A tag placed on any
+      # other commit stops here, before anything is built.
+      - name: Tagged commit is on the default branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$DEFAULT_BRANCH" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]]; then
+            echo "::error::Unexpected default branch name"
+            exit 1
+          fi
+          default_ref="refs/remotes/origin/$DEFAULT_BRANCH"
+          git fetch --quiet --no-tags origin "+refs/heads/$DEFAULT_BRANCH:$default_ref"
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" "$default_ref"; then
+            echo "::error::$GITHUB_REF_NAME points at $GITHUB_SHA, which is not on $DEFAULT_BRANCH. Nothing was built."
+            exit 1
+          fi
+
       # Every macOS job builds with Xcode 27, which the app icons need: an older
       # actool drops their light and dark appearances. The xcode-27 image ships
       # it; stop here if it is gone rather than build with another Xcode.
