@@ -4,7 +4,7 @@
 # one app with one executable. The engine, the window and the privileged
 # helper are all Managed State Keeper.
 #
-#   Package/buildReleasePackage.zsh <version> <Managed State Keeper.app> <output dir>
+#   ManagedStateKeeper/packaging/buildReleasePackage.zsh <version> <Managed State Keeper.app> <output dir>
 #
 # Payload, installed at /:
 #   Applications/Utilities/Managed State Keeper.app (launchd job definitions inside)
@@ -13,6 +13,10 @@
 # Nothing is installed under /usr/local/outset and nothing is linked to the
 # executable. The postinstall removes the outset command and the Outset.app
 # engine bundle that older builds put there.
+#
+# Everything the package needs lives in this folder (scripts/, launchd/), so
+# the files shared with upstream outset under Package/ stay as upstream has
+# them and are neither built nor shipped.
 #
 # The bundle installs over an existing copy whatever its version, so a
 # rollback also lands.
@@ -23,7 +27,7 @@ VERSION="$1"
 MSK_APP="$2"
 OUTPUT_DIR="$3"
 
-REPO_ROOT="${0:A:h:h}"
+PACKAGING_DIR="${0:A:h}"
 IDENTIFIER="io.macadmins.Outset"
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "${WORK_DIR}"' EXIT
@@ -38,7 +42,7 @@ chmod 775 "${PAYLOAD}/Applications" "${PAYLOAD}/Applications/Utilities"
 ditto "${MSK_APP}" "${PAYLOAD}/${APP_INSTALL_PATH}"
 print -r -- "/${APP_INSTALL_PATH}/Contents/MacOS" > "${PAYLOAD}/private/etc/paths.d/outset"
 chmod 644 "${PAYLOAD}/private/etc/paths.d/outset"
-ditto "${REPO_ROOT}/Package/Scripts" "${WORK_DIR}/scripts"
+ditto "${PACKAGING_DIR}/scripts" "${WORK_DIR}/scripts"
 
 # Drop build-host extended attributes such as com.apple.provenance, which
 # pkgbuild would otherwise carry into the package as ._ AppleDouble files.

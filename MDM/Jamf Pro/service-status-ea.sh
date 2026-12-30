@@ -2,26 +2,24 @@
 
 currentUser=$( echo "show State:/Users/ConsoleUser" | scutil | awk '/Name :/ { print $3 }' )
 ROOT_PATH="/usr/local/outset"
-BUNDLE="/Applications/Utilities/Managed State Keeper.app"
-ENGINE="${BUNDLE}/Contents/MacOS/managedstatekeeper"
+BUNDLE="Outset.app"
 AGENTS="Contents/Library/LaunchAgents"
 DAEMONS="Contents/Library/LaunchDaemons"
 
 # If the bundle or agents etc are missing then something is wrong
-if [[ ! -d "${BUNDLE}/${AGENTS}" ]] || 
-    [[ ! -d "${BUNDLE}/${DAEMONS}" ]] ||
-    [[ ! -x "${ENGINE}" ]] ||
+if [[ ! -d "${ROOT_PATH}/${BUNDLE}/${AGENTS}" ]] || 
+    [[ ! -d "${ROOT_PATH}/${BUNDLE}/${DAEMONS}" ]] ||
     [[ ! -d "${ROOT_PATH}" ]]; then
     echo "<result>Missing</result>"
     exit 0
 fi
 
 # Get a count of what we expect from the agents and daemons listed in the app bundle
-EXPECTED_AGENTS=$(ls "${BUNDLE}/${AGENTS}" | wc -l)
-EXPECTED_DAEMONS=$(ls "${BUNDLE}/${DAEMONS}" | wc -l)
+EXPECTED_AGENTS=$(ls ${ROOT_PATH}/${BUNDLE}/${AGENTS} | wc -l)
+EXPECTED_DAEMONS=$(ls ${ROOT_PATH}/${BUNDLE}/${DAEMONS} | wc -l)
 
 # Indicate if all the Outset daemons are enabled or not.
-outsetStatusRaw=$("${ENGINE}" --service-status)
+outsetStatusRaw=$(${ROOT_PATH}/outset --service-status)
 enabledDaemons=$(echo $outsetStatusRaw | grep -c 'Enabled$')
 
 # We expect all services to be present and loaded

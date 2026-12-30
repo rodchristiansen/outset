@@ -3,7 +3,7 @@
 # Managed State Keeper build
 # Builds the app bundle, with its helper and LaunchDaemon plist inside, at
 # build/pkg-root/Applications/Utilities. There is no separate package: the
-# release puts the bundle into the outset package (Package/buildReleasePackage.zsh).
+# release puts the bundle into the outset package (packaging/buildReleasePackage.zsh).
 # With SIGNING_IDENTITY_APP set it signs the bundle; without it the bundle is
 # left unsigned, as the public release does. An unsigned helper refuses every
 # client by design.
@@ -99,7 +99,7 @@ app: build
 	@cp packaging/LaunchDaemons/$(HELPER_LABEL).plist "$(APP_CONTENTS)/Library/LaunchDaemons/"
 	@set -e; for kind in LaunchDaemons LaunchAgents; do \
 		mkdir -p "$(APP_CONTENTS)/Library/$$kind"; \
-		for source in ../Package/Library/$$kind/*.plist; do \
+		for source in packaging/launchd/$$kind/*.plist; do \
 			plist="$(APP_CONTENTS)/Library/$$kind/$${source##*/}"; \
 			cp "$$source" "$$plist"; \
 			/usr/libexec/PlistBuddy -c 'Delete :Program' "$$plist"; \

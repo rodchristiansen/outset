@@ -39,7 +39,7 @@ if [[ $(id -u) -ne 0 ]]; then
     exit 1
 fi
 
-OUTSET_BIN="${1:-/Applications/Utilities/Managed State Keeper.app/Contents/MacOS/managedstatekeeper}"
+OUTSET_BIN="${1:-/usr/local/outset/Outset.app/Contents/MacOS/Outset}"
 OUTSET_LOGIN_EVERY="/usr/local/outset/login-every"
 LOG_FILE="/Library/Managed State/logs/outset.log"
 PAYLOAD_DIR="${0:A:h}/payloads/background-test"

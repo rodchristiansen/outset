@@ -42,5 +42,59 @@ make app
 ```
 
 That builds the bundle under `build/pkg-root`; set `SIGNING_IDENTITY_APP` to sign
-it. `Package/buildReleasePackage.zsh` then builds the outset package with the
-bundle inside, as the release workflow does.
+it. `packaging/buildReleasePackage.zsh` then builds the outset package with the
+bundle inside, as the release workflow does:
+
+```
+packaging/buildReleasePackage.zsh 2026.01.31.0900 "build/pkg-root/Applications/Utilities/Managed State Keeper.app" artifacts
+```
+
+## Install layout
+
+One app holds the one executable. The engine, the window and the privileged
+helper are all the same file:
+
+`/Applications/Utilities/Managed State Keeper.app/Contents/MacOS/managedstatekeeper`
+
+| Path | Purpose |
+|---|---|
+| `/Applications/Utilities/Managed State Keeper.app` | The app, with its launchd job definitions in `Contents/Library` |
+| `/etc/paths.d/outset` | One line, the app's `Contents/MacOS` folder, which puts the command on `PATH` |
+| `/Library/LaunchDaemons/io.macadmins.Outset.*.plist`, `/Library/LaunchAgents/io.macadmins.Outset.*.plist` | The launchd jobs, each running the executable inside the app |
+| `/usr/local/outset/` | The script folders (`boot-once`, `login-every`, `on-demand`, ...). The package installs nothing here |
+
+There is no `/usr/local/outset/Outset.app`, no `/usr/local/outset/outset`
+command and no link in `/usr/local/bin`. On upgrade the package removes the
+command and the engine bundle that older builds installed, without running
+anything in that bundle or following a link in its place, and leaves every
+script folder and its contents as they are. It needs macOS 14 or later; the
+preinstall refuses an older Mac before changing anything.
+
+The command is `managedstatekeeper`. A script or launchd job calls it by its
+full path; a shell started after the install finds it by name. With no options
+it opens the window, and with any outset option it runs the engine:
+
+```
+"/Applications/Utilities/Managed State Keeper.app/Contents/MacOS/managedstatekeeper" --on-demand
+```
+
+## Packaging and upstream outset
+
+Everything this package is built from lives in `packaging/`, so the files this
+repository shares with upstream outset merge without conflict:
+
+| Path | Purpose |
+|---|---|
+| `packaging/buildReleasePackage.zsh` | Builds `Outset-<version>.pkg` from the app bundle |
+| `packaging/scripts/` | `preinstall`, `postinstall`, `managedstatekeeper-postinstall` and `outset-layout` |
+| `packaging/launchd/` | The launchd job definitions, naming the executable inside the app |
+| `packaging/tests/` | `run_layout_test.zsh` checks the install layout against a temporary folder; `check_launchd_plists.zsh` checks the job definitions against upstream's |
+
+Upstream's `Package/`, `Outset.xcodeproj`, `build_outset.zsh`, its integration
+tests and its documentation stay as upstream has them. They still describe
+`/usr/local/outset/Outset.app`; this repository's release neither builds nor
+ships it. The job definitions in `packaging/launchd/` are copies of upstream's
+`Package/Library` with three keys changed (`Program`, the first
+`ProgramArguments` entry and `AssociatedBundleIdentifiers`);
+`check_launchd_plists.zsh` fails when an upstream change to any other key has
+not been carried over.

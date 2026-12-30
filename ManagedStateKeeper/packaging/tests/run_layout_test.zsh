@@ -1,6 +1,6 @@
 #!/bin/zsh --no-rcs
 #
-# Install layout test. Runs Package/Scripts/outset-layout against a temporary
+# Install layout test. Runs packaging/scripts/outset-layout against a temporary
 # target root that looks like a Mac upgraded from an older build, and checks:
 #
 #   - the /usr/local/outset/outset command and /usr/local/outset/Outset.app go
@@ -13,12 +13,11 @@
 #
 # Needs no root and touches nothing outside its temporary folder:
 #
-#   IntegrationTests/run_layout_test.zsh
+#   ManagedStateKeeper/packaging/tests/run_layout_test.zsh
 
 set -u
 
-REPO_ROOT="${0:A:h:h}"
-LAYOUT="${REPO_ROOT}/Package/Scripts/outset-layout"
+LAYOUT="${0:A:h:h}/scripts/outset-layout"
 APP_MACOS="/Applications/Utilities/Managed State Keeper.app/Contents/MacOS"
 WORK="$(/usr/bin/mktemp -d)"
 trap '/bin/rm -rf "${WORK}"' EXIT

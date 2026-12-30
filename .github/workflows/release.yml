@@ -49,10 +49,12 @@ jobs:
       - name: Package script checks
         run: |
           set -euo pipefail
-          for script in Package/Scripts/* Package/buildReleasePackage.zsh IntegrationTests/run_layout_test.zsh; do
+          packaging=ManagedStateKeeper/packaging
+          for script in "$packaging"/scripts/* "$packaging"/buildReleasePackage.zsh "$packaging"/tests/*.zsh; do
             zsh -n "$script"
           done
-          IntegrationTests/run_layout_test.zsh
+          "$packaging"/tests/run_layout_test.zsh
+          "$packaging"/tests/check_launchd_plists.zsh
 
       - name: Build Managed State Keeper.app (unsigned)
         working-directory: ManagedStateKeeper
@@ -76,7 +78,7 @@ jobs:
           for plist in "$app"/Contents/Library/Launch*/io.macadmins.Outset.*.plist; do
             test "$(/usr/libexec/PlistBuddy -c 'Print :BundleProgram' "$plist")" = Contents/MacOS/managedstatekeeper
           done
-          Package/buildReleasePackage.zsh "$VERSION" "$app" artifacts
+          ManagedStateKeeper/packaging/buildReleasePackage.zsh "$VERSION" "$app" artifacts
           payload=$(pkgutil --payload-files "artifacts/Outset-${VERSION}.pkg" | grep -v "/[.]_")
           app_executables=$(grep "/Managed State Keeper.app/Contents/MacOS/" <<< "$payload")
           test "$app_executables" = './Applications/Utilities/Managed State Keeper.app/Contents/MacOS/managedstatekeeper'

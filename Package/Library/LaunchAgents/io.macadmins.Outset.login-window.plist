@@ -7,18 +7,18 @@
 	<key>LaunchOnlyOnce</key>
 	<true/>
 	<key>Program</key>
-	<string>/Applications/Utilities/Managed State Keeper.app/Contents/MacOS/managedstatekeeper</string>
+	<string>/usr/local/outset/Outset.app/Contents/MacOS/Outset</string>
 	<key>LimitLoadToSessionType</key>
 	<array>
 		<string>LoginWindow</string>
 	</array>
 	<key>AssociatedBundleIdentifiers</key>
-	<string>io.macadmins.Outset.gui</string>
+	<string>io.macadmins.Outset</string>
 	<key>Label</key>
 	<string>io.macadmins.Outset.login-window</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>/Applications/Utilities/Managed State Keeper.app/Contents/MacOS/managedstatekeeper</string>
+		<string>/usr/local/outset/Outset.app/Contents/MacOS/Outset</string>
 		<string>--login-window</string>
 	</array>
 </dict>

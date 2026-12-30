@@ -4,7 +4,7 @@ These scripts deploy real test payloads into the outset working directories and 
 
 ## Prerequisites
 
-- Outset installed: `/Applications/Utilities/Managed State Keeper.app`, whose executable `Contents/MacOS/managedstatekeeper` is the engine, with the script folders under `/usr/local/outset/`
+- Outset installed at `/usr/local/outset/`
 - macOS with all outset launchd daemons and agents loaded
 - `sudo` access
 
@@ -16,7 +16,6 @@ These scripts deploy real test payloads into the outset working directories and 
 | `run_tests.zsh` | Invokes outset in each run mode |
 | `verify.zsh` | Reads markers and reports pass/fail |
 | `teardown.zsh` | Removes test payloads and results |
-| `run_layout_test.zsh` | Checks the package's install layout against a temporary folder; needs no root and no installed outset |
 | `payloads/*.sh` | One script per run mode; each writes a timestamped marker file |
 
 ## Quick start
@@ -43,7 +42,7 @@ sudo ./teardown.zsh
 
 ### setup.zsh
 
-- Verifies the engine executable exists inside Managed State Keeper.app.
+- Verifies the Outset binary exists.
 - Clears `/private/tmp/outset-test-results/`.
 - Copies each `payloads/*.sh` file to the corresponding outset directory (e.g. `boot-once.sh` → `/usr/local/outset/boot-once/boot-once.sh`).
 - Sets ownership to `root:wheel` and permissions to `755`.

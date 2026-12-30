@@ -6,8 +6,7 @@ on:
       - 'ManagedStateKeeper/**'
       - 'Package.swift'
       - 'Outset/**'
-      - 'Package/**'
-      - 'IntegrationTests/run_layout_test.zsh'
+      - 'Package/Library/**'
       - '.github/workflows/managed-state-keeper.yml'
   push:
     branches: [main]
@@ -15,8 +14,7 @@ on:
       - 'ManagedStateKeeper/**'
       - 'Package.swift'
       - 'Outset/**'
-      - 'Package/**'
-      - 'IntegrationTests/run_layout_test.zsh'
+      - 'Package/Library/**'
 
 jobs:
   test:
@@ -58,15 +56,17 @@ jobs:
         working-directory: .
         run: |
           set -euo pipefail
-          for script in Package/Scripts/* Package/buildReleasePackage.zsh IntegrationTests/run_layout_test.zsh; do
+          packaging=ManagedStateKeeper/packaging
+          for script in "$packaging"/scripts/* "$packaging"/buildReleasePackage.zsh "$packaging"/tests/*.zsh; do
             zsh -n "$script"
           done
-          IntegrationTests/run_layout_test.zsh
+          "$packaging"/tests/run_layout_test.zsh
+          "$packaging"/tests/check_launchd_plists.zsh
           app="ManagedStateKeeper/build/pkg-root/Applications/Utilities/Managed State Keeper.app"
           for plist in "$app"/Contents/Library/Launch*/io.macadmins.Outset.*.plist; do
             test "$(/usr/libexec/PlistBuddy -c 'Print :BundleProgram' "$plist")" = Contents/MacOS/managedstatekeeper
           done
-          Package/buildReleasePackage.zsh 0000.00.00.0000 "$app" "$RUNNER_TEMP/pkg"
+          ManagedStateKeeper/packaging/buildReleasePackage.zsh 0000.00.00.0000 "$app" "$RUNNER_TEMP/pkg"
           payload=$(pkgutil --payload-files "$RUNNER_TEMP/pkg/Outset-0000.00.00.0000.pkg" | grep -v "/[.]_")
           grep -qx './private/etc/paths.d/outset' <<< "$payload"
           if grep -E '^\./usr/|Outset\.app' <<< "$payload"; then

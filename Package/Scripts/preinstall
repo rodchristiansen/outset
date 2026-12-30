@@ -6,14 +6,13 @@
 #  Created by Bart Reardon on 25/3/2023.
 #
 
-# The one executable this package installs is Managed State Keeper, which
-# needs macOS 14. Refuse an older Mac here, before anything is replaced, so
-# whatever it runs today keeps working.
-MINIMUM_MACOS=14
-macos_version="$(/usr/bin/sw_vers -productVersion)"
-if (( ${macos_version%%.*} < MINIMUM_MACOS )); then
-    echo "Outset needs macOS ${MINIMUM_MACOS} or later; this Mac runs ${macos_version}. Nothing was changed." >&2
-    exit 1
+# The package lays down a compatibility wrapper on every install. Remove
+# only our symlink first so an upgrade cannot write through it into the app.
+target="${3%/}"
+outset_link="${target}/usr/local/outset/outset"
+if [[ -L "${outset_link}" &&
+      "$(/usr/bin/readlink "${outset_link}")" == "/Applications/Utilities/Managed State Keeper.app/Contents/MacOS/managedstatekeeper" ]]; then
+    /bin/rm -f "${outset_link}" || exit 1
 fi
 
 ## Process legacy launchd items if upgrading from outset 3.0.3 or earlier
