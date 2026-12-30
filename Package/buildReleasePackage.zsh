@@ -1,23 +1,27 @@
 #!/bin/zsh --no-rcs
 #
 # Builds the release package: one installer, io.macadmins.Outset, carrying
-# outset and the Managed State Keeper window together.
+# one app with one executable. The engine, the window and the privileged
+# helper are all Managed State Keeper.
 #
-#   Package/buildReleasePackage.zsh <version> <Outset.app> <Managed State Keeper.app> <output dir>
+#   Package/buildReleasePackage.zsh <version> <Managed State Keeper.app> <output dir>
 #
 # Payload, installed at /:
-#   usr/local/outset/Outset.app and usr/local/outset/outset
-#   Applications/Utilities/Managed State Keeper.app (helper and its LaunchDaemon plist inside)
+#   Applications/Utilities/Managed State Keeper.app (launchd job definitions inside)
+#   private/etc/paths.d/outset, one line: the app's Contents/MacOS folder
 #
-# Every bundle installs over an existing copy whatever its version, so a fork
-# build replaces an upstream one and a rollback also lands.
+# Nothing is installed under /usr/local/outset and nothing is linked to the
+# executable. The postinstall removes the outset command and the Outset.app
+# engine bundle that older builds put there.
+#
+# The bundle installs over an existing copy whatever its version, so a
+# rollback also lands.
 
 set -euo pipefail
 
 VERSION="$1"
-OUTSET_APP="$2"
-MSK_APP="$3"
-OUTPUT_DIR="$4"
+MSK_APP="$2"
+OUTPUT_DIR="$3"
 
 REPO_ROOT="${0:A:h:h}"
 IDENTIFIER="io.macadmins.Outset"
@@ -25,14 +29,15 @@ WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "${WORK_DIR}"' EXIT
 PAYLOAD="${WORK_DIR}/payload"
 
-mkdir -p "${PAYLOAD}/usr/local/outset" "${PAYLOAD}/Applications/Utilities" "${OUTPUT_DIR}"
-chmod 755 "${PAYLOAD}/usr" "${PAYLOAD}/usr/local" "${PAYLOAD}/usr/local/outset"
+APP_INSTALL_PATH="Applications/Utilities/Managed State Keeper.app"
+
+mkdir -p "${PAYLOAD}/private/etc/paths.d" "${PAYLOAD}/Applications/Utilities" "${OUTPUT_DIR}"
+chmod 755 "${PAYLOAD}/private" "${PAYLOAD}/private/etc" "${PAYLOAD}/private/etc/paths.d"
 chmod 775 "${PAYLOAD}/Applications" "${PAYLOAD}/Applications/Utilities"
 
-ditto "${OUTSET_APP}" "${PAYLOAD}/usr/local/outset/Outset.app"
-cp "${REPO_ROOT}/Package/outset" "${PAYLOAD}/usr/local/outset/outset"
-chmod 755 "${PAYLOAD}/usr/local/outset/outset"
-ditto "${MSK_APP}" "${PAYLOAD}/Applications/Utilities/Managed State Keeper.app"
+ditto "${MSK_APP}" "${PAYLOAD}/${APP_INSTALL_PATH}"
+print -r -- "/${APP_INSTALL_PATH}/Contents/MacOS" > "${PAYLOAD}/private/etc/paths.d/outset"
+chmod 644 "${PAYLOAD}/private/etc/paths.d/outset"
 ditto "${REPO_ROOT}/Package/Scripts" "${WORK_DIR}/scripts"
 
 # Drop build-host extended attributes such as com.apple.provenance, which
@@ -46,8 +51,8 @@ while plutil -extract "${i}" xml1 -o - "${WORK_DIR}/component.plist" >/dev/null 
     plutil -replace "${i}.BundleIsRelocatable" -bool NO "${WORK_DIR}/component.plist"
     i=$(( i + 1 ))
 done
-if (( i < 2 )); then
-    echo "Expected Outset.app and Managed State Keeper.app in the component list, found ${i}" >&2
+if (( i != 1 )); then
+    echo "Expected Managed State Keeper.app alone in the component list, found ${i} bundles" >&2
     exit 1
 fi
 

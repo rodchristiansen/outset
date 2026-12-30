@@ -46,19 +46,13 @@ jobs:
           fi
           echo "VERSION=$version" >> "$GITHUB_OUTPUT"
 
-      # The bundle carries the tag as its version so the installer replaces an
-      # older Outset.app, including upstream builds, instead of skipping it.
-      - name: Build Outset.app (unsigned)
-        env:
-          VERSION: ${{ steps.ver.outputs.VERSION }}
+      - name: Package script checks
         run: |
-          xcodebuild -project Outset.xcodeproj -scheme "Outset App Bundle" -configuration Release \
-            -derivedDataPath ./build -arch arm64 \
-            CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
-            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$VERSION" \
-            clean build
-          /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" build/Build/Products/Release/Outset.app/Contents/Info.plist \
-            | grep -qx "$VERSION"
+          set -euo pipefail
+          for script in Package/Scripts/* Package/buildReleasePackage.zsh IntegrationTests/run_layout_test.zsh; do
+            zsh -n "$script"
+          done
+          IntegrationTests/run_layout_test.zsh
 
       - name: Build Managed State Keeper.app (unsigned)
         working-directory: ManagedStateKeeper
@@ -69,20 +63,35 @@ jobs:
           xcrun --show-sdk-version
           make app VERSION="$VERSION"
 
-      # One package carries outset and its window, so every Mac that gets
-      # outset also gets Managed State Keeper and its helper.
+      # One package, one app, one executable: the engine, the window and the
+      # helper are all Managed State Keeper. Nothing goes under /usr/local/outset,
+      # nothing is linked, and PATH comes from /etc/paths.d/outset.
       - name: Build unsigned package
         env:
           VERSION: ${{ steps.ver.outputs.VERSION }}
         run: |
           set -euo pipefail
           rm -rf artifacts
-          Package/buildReleasePackage.zsh "$VERSION" \
-            build/Build/Products/Release/Outset.app \
-            "ManagedStateKeeper/build/pkg-root/Applications/Utilities/Managed State Keeper.app" \
-            artifacts
-          app_executables=$(pkgutil --payload-files "artifacts/Outset-${VERSION}.pkg" | grep "/Managed State Keeper.app/Contents/MacOS/" | grep -v "/[.]_")
+          app="ManagedStateKeeper/build/pkg-root/Applications/Utilities/Managed State Keeper.app"
+          for plist in "$app"/Contents/Library/Launch*/io.macadmins.Outset.*.plist; do
+            test "$(/usr/libexec/PlistBuddy -c 'Print :BundleProgram' "$plist")" = Contents/MacOS/managedstatekeeper
+          done
+          Package/buildReleasePackage.zsh "$VERSION" "$app" artifacts
+          payload=$(pkgutil --payload-files "artifacts/Outset-${VERSION}.pkg" | grep -v "/[.]_")
+          app_executables=$(grep "/Managed State Keeper.app/Contents/MacOS/" <<< "$payload")
           test "$app_executables" = './Applications/Utilities/Managed State Keeper.app/Contents/MacOS/managedstatekeeper'
+          grep -qx './private/etc/paths.d/outset' <<< "$payload"
+          if grep -E '^\./usr/|Outset\.app' <<< "$payload"; then
+            echo "The package must not install under /usr or carry Outset.app" >&2
+            exit 1
+          fi
+          pkgutil --expand-full "artifacts/Outset-${VERSION}.pkg" expanded
+          test "$(cat expanded/*.pkg/Payload/private/etc/paths.d/outset)" = '/Applications/Utilities/Managed State Keeper.app/Contents/MacOS'
+          if find expanded/*.pkg/Payload -type l | grep .; then
+            echo "The package must not install a symbolic link" >&2
+            exit 1
+          fi
+          rm -rf expanded
           shasum -a 256 "artifacts/Outset-${VERSION}.pkg" > "artifacts/Outset-${VERSION}.pkg.sha256"
 
       - name: Publish release
@@ -91,7 +100,7 @@ jobs:
           prerelease: ${{ startsWith(github.ref, 'refs/tags/pilot-v') && 'true' || '' }}
           make_latest: ${{ startsWith(github.ref, 'refs/tags/pilot-v') && 'false' || '' }}
           name: Outset ${{ steps.ver.outputs.VERSION }}
-          body: Unsigned package built from this tag. It installs outset and the Managed State Keeper window with its helper. Sign and notarize it with your own Developer ID before deployment; the Managed State Keeper helper refuses every client until it is signed.
+          body: Unsigned package built from this tag. It installs Managed State Keeper, the one app that holds the outset engine, its window and its helper, and needs macOS 14 or later. Sign and notarize it with your own Developer ID before deployment; the Managed State Keeper helper refuses every client until it is signed.
           files: |
             artifacts/Outset-${{ steps.ver.outputs.VERSION }}.pkg
             artifacts/Outset-${{ steps.ver.outputs.VERSION }}.pkg.sha256

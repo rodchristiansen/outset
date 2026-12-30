@@ -1,25 +1,24 @@
 #!/bin/zsh --no-rcs
 
-#  Postinstall script for outset CLI
+#  Postinstall script for outset
 #
 #  Created by Bart Reardon on 9/1/2023.
 #
 
-# Get the macOS version number
-macos_version="$(sw_vers -productVersion)"
 LD_ROOT="/Library/LaunchDaemons"
 LA_ROOT="/Library/LaunchAgents"
 
-APP_PATH="/usr/local/outset/Outset.app"
-ENGINE="Outset"
-managed_app="/Applications/Utilities/Managed State Keeper.app"
-if [[ "${macos_version%%.*}" -ge 14 &&
-      -x "${managed_app}/Contents/MacOS/managedstatekeeper" &&
-      -f "${managed_app}/Contents/Library/LaunchDaemons/io.macadmins.Outset.boot.plist" ]]; then
-    APP_PATH="$managed_app"
-    ENGINE="managedstatekeeper"
-fi
+# One app, one executable: the engine, the window and the privileged helper
+# are all /Applications/Utilities/Managed State Keeper.app. The preinstall
+# refuses a Mac too old to run it, so nothing else is tried here.
+APP_PATH="/Applications/Utilities/Managed State Keeper.app"
+ENGINE="managedstatekeeper"
 APP_ROOT="${APP_PATH}/Contents"
+if [[ ! -x "${APP_ROOT}/MacOS/${ENGINE}" ||
+      ! -f "${APP_ROOT}/Library/LaunchDaemons/io.macadmins.Outset.boot.plist" ]]; then
+    echo "Missing ${APP_ROOT}/MacOS/${ENGINE} or its bundled job definitions." >&2
+    exit 1
+fi
 
 # register the app bundle
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister "${APP_PATH}"
@@ -55,17 +54,6 @@ if [ ${managed_log_dir_ok} -eq 1 ] && [ -d "${LEGACY_LOG_DIR}" ] && [ ! -L "${LE
     /bin/rmdir "${LEGACY_LOG_DIR}" 2>/dev/null
 fi
 
-# Managed State Keeper lets launchd start boot payloads through RunAtLoad or
-# kickstart. The legacy installer still invokes the command directly.
-if [[ "$ENGINE" != managedstatekeeper ]]; then
-    if /bin/launchctl print system/io.macadmins.Outset.boot 2>/dev/null |
-       /usr/bin/awk '$1 == "pid" && $2 == "=" && $3 ~ /^[1-9][0-9]*$/ { running = 1 } END { exit !running }'; then
-        echo "Outset's boot job is already running. Skipping the installer's boot command."
-    else
-        "${APP_ROOT}/MacOS/$ENGINE" --boot
-    fi
-fi
-
 ## LaunchDaemons
 DAEMONS=(
   "${LD_ROOT}/io.macadmins.Outset.boot.plist"
@@ -83,16 +71,12 @@ AGENTS=(
 
 # Service Management can't register the LoginWindow job from the installer
 # session. Keep system launchd jobs in their original domains and copy their
-# definitions from the selected app. The bundled form uses a relative program.
+# definitions from the app. The bundled form uses a relative program; launchd
+# gets the absolute path of the executable inside the app.
 install_job() {
     local destination="$1" source="${APP_ROOT}$1" stage plist label role
     label="${destination:t:r}"
     role="--${label#io.macadmins.Outset.}"
-    if [[ "$ENGINE" != "managedstatekeeper" ]]; then
-        /bin/cp "$source" "$destination"
-        return $?
-    fi
-
     if [[ "$(/usr/libexec/PlistBuddy -c 'Print :Label' "$source")" != "$label" ||
           "$(/usr/libexec/PlistBuddy -c 'Print :BundleProgram' "$source")" != Contents/MacOS/managedstatekeeper ||
           "$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:1' "$source")" != "$role" ]]; then
@@ -160,16 +144,37 @@ reload_managed_daemon() {
 
 for daemon in ${DAEMONS}; do
     install_job "$daemon" || exit 1
-    if [[ "$ENGINE" == "managedstatekeeper" ]]; then
-        reload_managed_daemon "$daemon" || exit 1
-    else
-        /bin/launchctl bootstrap system "$daemon"
-    fi
+    reload_managed_daemon "$daemon" || exit 1
 done
 
 for agent in ${AGENTS}; do
     install_job "$agent" || exit 1
 done
+
+# An agent that a signed-in user's session loaded from the engine bundle older
+# builds installed (/usr/local/outset/Outset.app) is released here, because
+# that bundle is removed below. Nothing in that bundle is run. The on-demand
+# agent is loaded again from the new definition; it only waits for its trigger
+# file. The login agents run at load, so they load at the user's next login.
+# A job that already runs the app's executable is left alone.
+LEGACY_ENGINE="/usr/local/outset/Outset.app/Contents/MacOS/Outset"
+release_legacy_agents() {
+    local uid agent label job
+    for uid in $(/bin/ps -axo uid=,comm= | /usr/bin/awk '$2 ~ /\/loginwindow$/ && $1 > 0 { print $1 }' | /usr/bin/sort -un); do
+        for agent in ${AGENTS}; do
+            label="${agent:t:r}"
+            job=$(/bin/launchctl print "gui/${uid}/${label}" 2>/dev/null) || continue
+            [[ "$job" == *"program = ${LEGACY_ENGINE}"$'\n'* ]] || continue
+            /bin/launchctl bootout "gui/${uid}/${label}" 2>/dev/null
+            echo "Released ${label} for user ${uid}"
+            if [[ "$label" == io.macadmins.Outset.on-demand ]]; then
+                /bin/launchctl bootstrap "gui/${uid}" "$agent" 2>/dev/null ||
+                    echo "${label} loads for user ${uid} at the next login"
+            fi
+        done
+    done
+}
+release_legacy_agents
 
 # Register the bundled privileged service. Let PackageKit report a failure
 # so a successful package receipt cannot mask a missing service.
@@ -178,17 +183,10 @@ if [ -x "${MSK_POSTINSTALL}" ]; then
     "${MSK_POSTINSTALL}" "$@" || exit 1
 fi
 
-# The payload ships the wrapper for older Macs. On supported Macs the command
-# name selects CLI mode in the bundled executable, including with no options.
-if [[ "$ENGINE" == managedstatekeeper ]]; then
-    link_stage=$(/usr/bin/mktemp -d /usr/local/outset/.managedstatekeeper.XXXXXX) || exit 1
-    if ! /bin/ln -s "${APP_ROOT}/MacOS/$ENGINE" "$link_stage/outset" ||
-       ! /bin/mv -fh "$link_stage/outset" /usr/local/outset/outset; then
-        /bin/rm -f "$link_stage/outset"
-        /bin/rmdir "$link_stage"
-        exit 1
-    fi
-    /bin/rmdir "$link_stage"
-fi
+# Finish the install layout: remove the command link and the engine bundle
+# that older builds left in /usr/local/outset, and put the app's executable
+# on PATH through /etc/paths.d. The script folders are not touched.
+OUTSET_LAYOUT="${0:A:h}/outset-layout"
+"${OUTSET_LAYOUT}" "$@" || exit 1
 
 exit 0

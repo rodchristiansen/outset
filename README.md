@@ -8,9 +8,15 @@ Outset is a utility application which automatically processes scripts and packag
 [Check out the wiki](https://github.com/macadmins/outset/wiki) for more information on how to use Outset or find out [how it works](https://github.com/macadmins/outset/wiki/FAQ).
 
 ## Requirements
-+ macOS 10.15+
++ macOS 14+
 
 ## Usage
+
+The command is `managedstatekeeper`, the one executable inside `/Applications/Utilities/Managed State Keeper.app`. The package puts its folder on `PATH` through `/etc/paths.d/outset`, so a new shell finds it by name; a script or launchd job should call it by its full path:
+
+	/Applications/Utilities/Managed State Keeper.app/Contents/MacOS/managedstatekeeper --on-demand
+
+Started with no options it opens the window; with any option below it runs the engine.
 
 	OPTIONS:
 		--boot                  Used by launchd for scheduled runs at boot
@@ -54,23 +60,40 @@ _Note: Classic outset, while available in this repository, is no longer maintain
 
 ---
 
+#### Install layout
+
+One app holds the one executable. The engine, the Prefs / Run / Logs window and the privileged helper are all the same file:
+
+`/Applications/Utilities/Managed State Keeper.app/Contents/MacOS/managedstatekeeper`
+
+| Path | Purpose |
+|---|---|
+| `/Applications/Utilities/Managed State Keeper.app` | The app, with its launchd job definitions in `Contents/Library` |
+| `/etc/paths.d/outset` | One line, the app's `Contents/MacOS` folder, which puts the command on `PATH` |
+| `/Library/LaunchDaemons/io.macadmins.Outset.*.plist`, `/Library/LaunchAgents/io.macadmins.Outset.*.plist` | The launchd jobs, each running the executable inside the app |
+| `/usr/local/outset/` | The script folders (`boot-once`, `login-every`, `on-demand`, ...). The package installs nothing here |
+
+There is no `/usr/local/outset/Outset.app`, no `/usr/local/outset/outset` command and no link in `/usr/local/bin`. On upgrade the package removes the command and the engine bundle that older builds installed, and leaves every script folder and its contents as they are.
+
 #### Agents
 
-These are installed and operate Outset in its various modes of operation during boot or login.
+The launchd jobs run Outset in its various modes of operation during boot or login.
 
-These include the `AssociatedBundleIdentifiers` key so under macOS 13 or later, Login Items will show the unified 'Outset' title and icon.
-
-#### Outset.app
-
-![Outset Icon](https://github.com/macadmins/outset/blob/78002def008bea2a51f793e0cd033fe71ff81c9b/Outset/Assets.xcassets/AppIcon.appiconset/Outset.png_32x32@2x.png?raw=true) 
-
-`/usr/local/outset/Outset.app`
-
-Apart from being an app bundle, this app has the BundleID of `io.macadmins.Outset` which is used to show in macOS 13 Login Items under the same app bundle and with an icon. 
+These include the `AssociatedBundleIdentifiers` key so under macOS 13 or later, Login Items shows them under the Managed State Keeper title and icon.
 
 ## Building the project
 
-Add your developer certificate in the signing and capabilities of the "Outset App Bundle" build targets in Xcode. Select the "Outset Installer Package" scheme and build. This should generate an `Outset.pkg` in your `Build/Products/Release` directory.
+Build the app bundle, then the package that carries it:
+
+```
+make -C ManagedStateKeeper app VERSION=2026.01.31.0900
+```
+
+```
+Package/buildReleasePackage.zsh 2026.01.31.0900 "ManagedStateKeeper/build/pkg-root/Applications/Utilities/Managed State Keeper.app" artifacts
+```
+
+That writes `artifacts/Outset-<version>.pkg`, unsigned. Set `SIGNING_IDENTITY_APP` for the first step to sign the bundle; see `ManagedStateKeeper/README.md`.
 
 ## License
 

@@ -36,7 +36,7 @@ if [[ $(id -u) -ne 0 ]]; then
 fi
 
 # ── Paths ──────────────────────────────────────────────────────────────────────
-OUTSET_BIN="/usr/local/outset/Outset.app/Contents/MacOS/Outset"
+OUTSET_BIN="/Applications/Utilities/Managed State Keeper.app/Contents/MacOS/managedstatekeeper"
 OUTSET_DIR="/usr/local/outset"
 RESULTS_DIR="/private/tmp/outset-test-results"
 SCRIPT_DIR="${0:A:h}/payloads"

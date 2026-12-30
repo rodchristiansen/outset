@@ -1,8 +1,12 @@
 # Managed State Keeper
 
 A Prefs / Run / Logs window for outset, installed as
-`/Applications/Utilities/Managed State Keeper.app`. It leaves the outset engine,
-its paths under `/usr/local/outset` and its launchd jobs unchanged.
+`/Applications/Utilities/Managed State Keeper.app`. Its one executable,
+`Contents/MacOS/managedstatekeeper`, is also the outset engine every launchd
+job runs and the privileged helper; the package installs no other engine and
+no link to it, and puts `Contents/MacOS` on `PATH` through `/etc/paths.d/outset`.
+The script folders under `/usr/local/outset` and the launchd job labels are
+unchanged.
 
 - **Prefs** edits `/Library/Preferences/io.macadmins.Outset.plist`. A key a
   configuration profile manages shows its managed value, gray and read-only;
