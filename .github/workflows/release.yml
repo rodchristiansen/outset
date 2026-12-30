@@ -2,9 +2,11 @@ name: Release
 
 on:
   push:
+    # Release tags are date stamps, vYYYY.MM.DD.HHMM. Upstream outset's own
+    # tags (v4.x) are kept in this repository as references and never release.
     tags:
-      - 'v*'
-      - 'pilot-v*'
+      - 'v[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9].[0-9][0-9][0-9][0-9]'
+      - 'pilot-v[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9].[0-9][0-9][0-9][0-9]'
   workflow_dispatch:
 
 permissions:
@@ -46,6 +48,22 @@ jobs:
           fi
           echo "VERSION=$version" >> "$GITHUB_OUTPUT"
 
+      # Every release names the upstream outset release it is based on, from
+      # .agents/upstream.json: in the release notes and in the app's Info.plist.
+      - name: Upstream reference
+        id: upstream
+        run: |
+          set -euo pipefail
+          repository=$(/usr/bin/plutil -extract repository raw -o - .agents/upstream.json)
+          tag=$(/usr/bin/plutil -extract tag raw -o - .agents/upstream.json)
+          commit=$(/usr/bin/plutil -extract commit raw -o - .agents/upstream.json)
+          if [[ -z "$repository" || -z "$tag" || ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::.agents/upstream.json needs repository, tag and a full commit sha"
+            exit 1
+          fi
+          echo "TAG=$tag" >> "$GITHUB_OUTPUT"
+          echo "LINE=Upstream: $repository $tag (${commit:0:7})" >> "$GITHUB_OUTPUT"
+
       - name: Package script checks
         run: |
           set -euo pipefail
@@ -60,10 +78,14 @@ jobs:
         working-directory: ManagedStateKeeper
         env:
           VERSION: ${{ steps.ver.outputs.VERSION }}
+          UPSTREAM_TAG: ${{ steps.upstream.outputs.TAG }}
         run: |
           set -euo pipefail
           xcrun --show-sdk-version
           make app VERSION="$VERSION"
+          info="build/pkg-root/Applications/Utilities/Managed State Keeper.app/Contents/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :UpstreamVersion' "$info")" = "$UPSTREAM_TAG"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$info").$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$info")" = "$VERSION"
 
       # One package, one app, one executable: the engine, the window and the
       # helper are all Managed State Keeper. Nothing goes under /usr/local/outset,
@@ -71,6 +93,7 @@ jobs:
       - name: Build unsigned package
         env:
           VERSION: ${{ steps.ver.outputs.VERSION }}
+          UPSTREAM_LINE: ${{ steps.upstream.outputs.LINE }}
         run: |
           set -euo pipefail
           rm -rf artifacts
@@ -95,6 +118,11 @@ jobs:
           fi
           rm -rf expanded
           shasum -a 256 "artifacts/Outset-${VERSION}.pkg" > "artifacts/Outset-${VERSION}.pkg.sha256"
+          {
+            echo "$UPSTREAM_LINE"
+            echo
+            echo "Unsigned package built from this tag. It installs Managed State Keeper, the one app that holds the outset engine, its window and its helper, and needs macOS 14 or later. Sign and notarize it with your own Developer ID before deployment; the Managed State Keeper helper refuses every client until it is signed."
+          } > artifacts/release-notes.md
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
@@ -102,7 +130,7 @@ jobs:
           prerelease: ${{ startsWith(github.ref, 'refs/tags/pilot-v') && 'true' || '' }}
           make_latest: ${{ startsWith(github.ref, 'refs/tags/pilot-v') && 'false' || '' }}
           name: Outset ${{ steps.ver.outputs.VERSION }}
-          body: Unsigned package built from this tag. It installs Managed State Keeper, the one app that holds the outset engine, its window and its helper, and needs macOS 14 or later. Sign and notarize it with your own Developer ID before deployment; the Managed State Keeper helper refuses every client until it is signed.
+          body_path: artifacts/release-notes.md
           files: |
             artifacts/Outset-${{ steps.ver.outputs.VERSION }}.pkg
             artifacts/Outset-${{ steps.ver.outputs.VERSION }}.pkg.sha256

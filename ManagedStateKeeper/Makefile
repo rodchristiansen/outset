@@ -25,6 +25,12 @@ APP_EXECUTABLE = managedstatekeeper
 HELPER_LABEL = io.macadmins.Outset.helper
 APP_IDENTIFIER = io.macadmins.Outset.gui
 
+# The upstream outset release this build is based on, recorded in
+# .agents/upstream.json and stamped into Info.plist as UpstreamVersion. The
+# app's own version stays the date stamp above.
+UPSTREAM_JSON = ../.agents/upstream.json
+UPSTREAM_VERSION := $(shell /usr/bin/plutil -extract tag raw -o - $(UPSTREAM_JSON) 2>/dev/null)
+
 # The output path differs between toolchains, so ask SwiftPM for it.
 SWIFT_BUILD_DIR = $(shell swift build -c release --arch arm64 --show-bin-path)
 
@@ -96,6 +102,8 @@ app: build
 	@sed -e 's/{{MARKETING_VERSION}}/$(MARKETING_VERSION)/g' \
 	     -e 's/{{BUILD_NUMBER}}/$(BUILD_NUMBER)/g' \
 	     packaging/resources/Info.plist.template > "$(APP_CONTENTS)/Info.plist"
+	@if [ -z "$(UPSTREAM_VERSION)" ]; then echo "error: no upstream tag in $(UPSTREAM_JSON)" >&2; exit 1; fi
+	@/usr/libexec/PlistBuddy -c "Add :UpstreamVersion string $(UPSTREAM_VERSION)" "$(APP_CONTENTS)/Info.plist"
 	@cp packaging/LaunchDaemons/$(HELPER_LABEL).plist "$(APP_CONTENTS)/Library/LaunchDaemons/"
 	@set -e; for kind in LaunchDaemons LaunchAgents; do \
 		mkdir -p "$(APP_CONTENTS)/Library/$$kind"; \
