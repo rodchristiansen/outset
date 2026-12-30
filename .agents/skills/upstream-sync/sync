@@ -1,0 +1,157 @@
+#!/bin/bash
+# upstream-sync helper. Needs git; gh is used only by the person or agent
+# following SKILL.md to open the pull request on the fork.
+#
+#   sync status        ahead/behind, upstream's latest tag, upstream tags missing
+#                      on the fork, and the upstream files the fork modifies
+#   sync start <tag>   create .worktrees/sync-upstream-<tag> on branch
+#                      sync/upstream-<tag> from origin/main and try the merge
+#
+# It reads the upstream repository only. It never pushes anywhere, and it
+# refuses to run when origin is the upstream repository itself.
+
+set -euo pipefail
+
+usage() {
+    sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+    exit "${1:-0}"
+}
+
+repo_root=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "Run this inside the repository." >&2; exit 1; }
+# A worktree's top level is the worktree; the helper works from the main checkout.
+main_root=$(cd "$(git rev-parse --git-common-dir)/.." && pwd -P)
+config="$repo_root/.agents/upstream.json"
+[ -f "$config" ] || { echo "Missing $config" >&2; exit 1; }
+
+field() {
+    sed -n "s/^[[:space:]]*\"$1\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$config" | head -1
+}
+
+# owner/name from any GitHub remote URL form, lower-cased.
+slug() {
+    printf '%s\n' "$1" | sed -e 's/\.git$//' -e 's|/$||' -e 's|^.*[:/]\([^/:]*/[^/]*\)$|\1|' | tr '[:upper:]' '[:lower:]'
+}
+
+upstream_repo=$(field repository)
+upstream_url=$(field url)
+upstream_branch=$(field default_branch)
+recorded_tag=$(field tag)
+recorded_commit=$(field commit)
+if [ -z "$upstream_repo" ] || [ -z "$upstream_url" ] || [ -z "$upstream_branch" ]; then
+    echo "$config needs repository, url and default_branch." >&2
+    exit 1
+fi
+
+origin_url=$(git remote get-url origin 2>/dev/null) || { echo "There is no origin remote." >&2; exit 1; }
+if [ "$(slug "$origin_url")" = "$(slug "$upstream_repo")" ]; then
+    echo "origin is the upstream repository ($upstream_repo). This helper only works in a fork; nothing was done." >&2
+    exit 1
+fi
+
+# The upstream remote is read-only here: fetch from it, never push to it.
+prepare_upstream() {
+    if existing=$(git remote get-url upstream 2>/dev/null); then
+        if [ "$(slug "$existing")" != "$(slug "$upstream_repo")" ]; then
+            echo "The upstream remote points at $existing, not $upstream_repo. Fix it and run again." >&2
+            exit 1
+        fi
+    else
+        git remote add upstream "$upstream_url"
+    fi
+    git remote set-url --push upstream DISABLED
+    git fetch --quiet --tags upstream
+    git fetch --quiet origin main
+}
+
+status() {
+    prepare_upstream
+    local up="upstream/$upstream_branch" base counts behind ahead latest contained
+    base=$(git merge-base "$up" origin/main)
+    counts=$(git rev-list --left-right --count "$up...origin/main")
+    behind=${counts%%[[:space:]]*}
+    ahead=${counts##*[[:space:]]}
+    latest=$(git describe --tags --abbrev=0 "$up" 2>/dev/null || echo "none")
+    contained=$(git describe --tags --abbrev=0 "$base" 2>/dev/null || echo "none")
+
+    echo "Fork:     $(slug "$origin_url") (origin/main $(git rev-parse --short origin/main))"
+    echo "Upstream: $upstream_repo ($up $(git rev-parse --short "$up"))"
+    echo
+    echo "Recorded in .agents/upstream.json: ${recorded_tag:-none} (${recorded_commit:0:7})"
+    echo "Latest upstream tag in origin/main: $contained"
+    echo "Latest upstream tag:                $latest"
+    echo "origin/main is $ahead commit(s) ahead of and $behind behind $up (merge base $(git rev-parse --short "$base"))"
+    if [ "$contained" != "${recorded_tag:-}" ]; then
+        echo "NOTE: .agents/upstream.json records ${recorded_tag:-nothing} but origin/main contains $contained. Update the file."
+    fi
+    if [ "$latest" != "$contained" ]; then
+        echo "A newer upstream release exists. Start with: $0 start $latest"
+    fi
+
+    echo
+    echo "Upstream tags missing on the fork (push them to origin only; see SKILL.md):"
+    local missing
+    missing=$(comm -23 \
+        <(git ls-remote --tags upstream | awk '{print $2}' | grep -v '\^{}$' | sed 's|^refs/tags/||' | sort) \
+        <(git ls-remote --tags origin | awk '{print $2}' | grep -v '\^{}$' | sed 's|^refs/tags/||' | sort))
+    if [ -n "$missing" ]; then printf '  %s\n' $missing; else echo "  none"; fi
+
+    echo
+    echo "Upstream files the fork modifies or deletes (each is a possible merge conflict):"
+    local found=0 state path
+    while IFS=$'\t' read -r state path; do
+        [ -n "$path" ] || continue
+        if git cat-file -e "$base:$path" 2>/dev/null; then
+            printf '  %s  %s\n' "$state" "$path"
+            found=$((found + 1))
+        fi
+    done < <(git diff --name-status --no-renames --diff-filter=MD "$base" origin/main)
+    echo "  $found file(s)"
+}
+
+start() {
+    local tag="${1:-}"
+    [ -n "$tag" ] || usage 1
+    prepare_upstream
+    if ! git rev-parse -q --verify "refs/tags/$tag^{commit}" >/dev/null; then
+        echo "There is no tag $tag. Upstream's latest is $(git describe --tags --abbrev=0 "upstream/$upstream_branch")." >&2
+        exit 1
+    fi
+    if ! git merge-base --is-ancestor "refs/tags/$tag" "upstream/$upstream_branch"; then
+        echo "$tag is not on $upstream_repo's $upstream_branch branch; nothing was done." >&2
+        exit 1
+    fi
+    if git merge-base --is-ancestor "refs/tags/$tag" origin/main; then
+        echo "origin/main already contains $tag."
+        exit 0
+    fi
+    local name="sync-upstream-$tag" branch="sync/upstream-$tag" tree
+    tree="$main_root/.worktrees/$name"
+    if [ -e "$tree" ] || git show-ref -q --verify "refs/heads/$branch"; then
+        echo "$tree or the branch $branch already exists. Finish or remove it first." >&2
+        exit 1
+    fi
+    git -C "$main_root" worktree add -q -b "$branch" ".worktrees/$name" origin/main
+    cd "$tree"
+    echo "Worktree: $tree"
+    echo "Branch:   $branch"
+    echo
+    if git merge --no-commit --no-ff "refs/tags/$tag" >/dev/null 2>&1; then
+        echo "$tag merged with no conflicts. Nothing is committed yet."
+    else
+        echo "Conflicts to resolve (SKILL.md says what the fork's side of each is for):"
+        git diff --name-only --diff-filter=U | sed 's/^/  /'
+    fi
+    echo
+    echo "Next, in that worktree: resolve, update .agents/upstream.json to"
+    echo "  tag    $tag"
+    echo "  commit $(git rev-parse "refs/tags/$tag^{commit}")"
+    echo "run the checks in SKILL.md, commit, push the branch to origin and open the"
+    echo "pull request against the fork's main. Nothing goes to $upstream_repo."
+}
+
+case "${1:-}" in
+    status) status ;;
+    start) shift; start "$@" ;;
+    -h|--help|help) usage 0 ;;
+    *) usage 1 ;;
+esac
