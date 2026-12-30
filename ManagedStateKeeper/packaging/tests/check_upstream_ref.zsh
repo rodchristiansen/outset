@@ -4,7 +4,8 @@
 # is treated as untrusted. This check shows that packaging/upstream-ref and
 # the upstream-sync helper accept the committed file and a plain tag, and
 # refuse a tag, commit or repository carrying shell text, spaces, quotes or
-# an option, without running any of it.
+# an option, without running any of it; and that the helper's "merged" gate
+# cannot be passed by a tag or branch named like another ref.
 #
 #   ManagedStateKeeper/packaging/tests/check_upstream_ref.zsh
 
@@ -118,6 +119,71 @@ for field in tag default_branch repository; do
     check "sync refuses a hostile ${field} in upstream.json" \
         '! (cd "${WORK}/repo" && "${SYNC}" status) >/dev/null 2>&1 && [[ ! -e "${MARKER}" ]] && [[ "$(/usr/bin/git -C "${WORK}/repo" remote)" == origin ]]'
 done
+
+# A ref of one kind must never stand in for another. Build a scratch upstream
+# and a scratch fork, reached through the same https addresses the helper
+# uses, and try to get an unmerged upstream release past the "merged" gate:
+#   - upstream has tags named "main" and "origin/main" on its unmerged commit,
+#     and a branch named like its merged release tag;
+#   - the fork's clone has a local tag with the unmerged release's name,
+#     pointing at a commit the fork's main does contain.
+G=(/usr/bin/git -c user.name=test -c user.email=test@example.invalid -c init.defaultBranch=main -c commit.gpgsign=false -c tag.gpgsign=false)
+SCRATCH="${WORK}/scratch"
+/bin/mkdir -p "${SCRATCH}/example"
+"${G[@]}" init -q "${SCRATCH}/up"
+print one > "${SCRATCH}/up/file"
+"${G[@]}" -C "${SCRATCH}/up" add file
+"${G[@]}" -C "${SCRATCH}/up" commit -q -m one
+"${G[@]}" -C "${SCRATCH}/up" tag v1.0.0
+merged_commit="$("${G[@]}" -C "${SCRATCH}/up" rev-parse HEAD)"
+"${G[@]}" clone -q --bare "${SCRATCH}/up" "${SCRATCH}/example/fork.git"
+"${G[@]}" -C "${SCRATCH}/example/fork.git" tag -d v1.0.0 >/dev/null
+print two > "${SCRATCH}/up/file"
+"${G[@]}" -C "${SCRATCH}/up" commit -q -am two
+unmerged_commit="$("${G[@]}" -C "${SCRATCH}/up" rev-parse HEAD)"
+"${G[@]}" -C "${SCRATCH}/up" tag v2.0.0
+"${G[@]}" -C "${SCRATCH}/up" tag main
+"${G[@]}" -C "${SCRATCH}/up" tag origin/main
+"${G[@]}" -C "${SCRATCH}/up" branch v1.0.0 "${unmerged_commit}"
+"${G[@]}" clone -q --bare "${SCRATCH}/up" "${SCRATCH}/example/outset.git"
+
+"${G[@]}" clone -q "${SCRATCH}/example/fork.git" "${SCRATCH}/clone" 2>/dev/null
+C=("${G[@]}" -C "${SCRATCH}/clone")
+"${C[@]}" config "url.file://${SCRATCH}/example/.insteadOf" "https://github.com/example/"
+"${C[@]}" remote set-url origin https://github.com/example/fork.git
+/bin/mkdir -p "${SCRATCH}/clone/.agents"
+print -r -- '{
+  "repository": "example/outset",
+  "default_branch": "main",
+  "tag": "v1.0.0",
+  "commit": "'"${merged_commit}"'"
+}' > "${SCRATCH}/clone/.agents/upstream.json"
+"${C[@]}" tag v2.0.0 "${merged_commit}"
+tags_before="$("${C[@]}" tag -l | /usr/bin/sort)"
+
+report="$(cd "${SCRATCH}/clone" && "${SYNC}" status 2>&1)"
+ready="${${report#*may be pushed to origin}%%Leave these alone*}"
+held="${${report#*Leave these alone}%%Upstream files the fork*}"
+check "scratch: status runs" '[[ "${report}" == *"Upstream files the fork modifies"* ]]'
+check "scratch: the merged release is the only pushable tag" \
+    '[[ "${ready}" == *v1.0.0* && "${ready}" != *v2.0.0* && "${ready}" != *main* ]]'
+check "scratch: unmerged release held although a local tag of its name is merged" \
+    '[[ "${held}" == *"v2.0.0    not merged yet - do not push"* ]]'
+check "scratch: upstream tags named main and origin/main are held" \
+    '[[ "${held}" == *"main    not an upstream release tag - do not push"* && "${held}" == *"origin/main    not an upstream release tag - do not push"* ]]'
+check "scratch: upstream branch named like a tag did not change the merged release" \
+    '[[ "${report}" == *"Latest upstream tag in origin/main: v1.0.0"* ]]'
+check "scratch: upstream tags stay out of refs/tags" \
+    '[[ "$("${C[@]}" tag -l | /usr/bin/sort)" == "${tags_before}" && -n "$("${C[@]}" for-each-ref refs/upstream-tags)" ]]'
+check "scratch: sync start main and origin/main refused" \
+    '! (cd "${SCRATCH}/clone" && "${SYNC}" start main) >/dev/null 2>&1 && ! (cd "${SCRATCH}/clone" && "${SYNC}" start origin/main) >/dev/null 2>&1'
+
+(cd "${SCRATCH}/clone" && "${SYNC}" start v2.0.0) >/dev/null 2>&1
+tree="${SCRATCH}/clone/.worktrees/sync-upstream-v2.0.0"
+check "scratch: sync start merges upstream's v2.0.0, not the local tag of that name" \
+    '[[ "$("${G[@]}" -C "${tree}" rev-parse MERGE_HEAD 2>/dev/null)" == "${unmerged_commit}" && "$("${G[@]}" -C "${tree}" rev-parse HEAD)" == "${merged_commit}" ]]'
+check "scratch: nothing was pushed to the fork or to upstream" \
+    '[[ -z "$("${G[@]}" -C "${SCRATCH}/example/fork.git" tag -l v2.0.0)" && "$("${G[@]}" -C "${SCRATCH}/example/fork.git" rev-parse refs/heads/main)" == "${merged_commit}" && "$("${C[@]}" remote get-url --push upstream)" == DISABLED ]]'
 
 print
 if (( failures > 0 )); then

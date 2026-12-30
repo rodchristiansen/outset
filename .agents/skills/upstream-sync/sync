@@ -74,14 +74,23 @@ fi
 # The address is built from the checked name, not read from the file.
 upstream_url="https://github.com/$upstream_repo.git"
 
-origin_url=$(git remote get-url origin 2>/dev/null) || { echo "There is no origin remote." >&2; exit 1; }
+origin_url=$(git remote get-url -- origin 2>/dev/null) || { echo "There is no origin remote." >&2; exit 1; }
 if [ "$(slug "$origin_url")" = "$(slug "$upstream_repo")" ]; then
     echo "origin is the upstream repository ($upstream_repo). This helper only works in a fork; nothing was done." >&2
     exit 1
 fi
 
+# Refs are always named in full, so a tag or branch that upstream chose to
+# call "main", "origin/main" or anything else can never stand in for another
+# ref. Upstream's tags are fetched into their own namespace, refs/upstream-tags,
+# and never into refs/tags, where one could shadow a tag of the fork's.
+ORIGIN_REF="refs/remotes/origin/main"
+UPSTREAM_REF="refs/remotes/upstream/$upstream_branch"
+UPSTREAM_TAGS="refs/upstream-tags"
+
 # The upstream remote is read-only here: fetch from it, never push to it.
 prepare_upstream() {
+    local existing
     if existing=$(git remote get-url -- upstream 2>/dev/null); then
         if [ "$(slug "$existing")" != "$(slug "$upstream_repo")" ]; then
             echo "The upstream remote points at $existing, not $upstream_repo. Fix it and run again." >&2
@@ -91,29 +100,52 @@ prepare_upstream() {
         git remote add -- upstream "$upstream_url"
     fi
     git remote set-url --push upstream DISABLED
-    git fetch --quiet --tags upstream
-    git fetch --quiet origin main
+    git config remote.upstream.tagOpt --no-tags
+    git fetch --quiet --no-tags --prune upstream \
+        "+refs/heads/*:refs/remotes/upstream/*" "+refs/tags/*:$UPSTREAM_TAGS/*"
+    git fetch --quiet --no-tags origin "+refs/heads/main:$ORIGIN_REF"
+    git rev-parse -q --verify "$UPSTREAM_REF^{commit}" >/dev/null ||
+        { echo "$upstream_repo has no branch $upstream_branch." >&2; exit 1; }
+}
+
+# The commit an upstream tag points at, from the upstream namespace only.
+upstream_tag_commit() {
+    git rev-parse -q --verify "$UPSTREAM_TAGS/$1^{commit}"
+}
+
+# The newest upstream release tag contained in the commit or full ref "$1".
+latest_release_tag() {
+    local name
+    while IFS= read -r name; do
+        if plain_name "$name" && upstream_version_tag "$name" && ! fork_release_tag "$name"; then
+            printf '%s\n' "$name"
+            return 0
+        fi
+    done < <(git for-each-ref --merged "$1" --sort=-creatordate --format='%(refname:strip=2)' "$UPSTREAM_TAGS")
+    echo "none"
 }
 
 status() {
     prepare_upstream
-    local up="upstream/$upstream_branch" base counts behind ahead latest contained
-    base=$(git merge-base "$up" origin/main)
-    counts=$(git rev-list --left-right --count "$up...origin/main" --)
+    local base counts behind ahead latest contained
+    base=$(git merge-base "$UPSTREAM_REF" "$ORIGIN_REF")
+    counts=$(git rev-list --left-right --count "$UPSTREAM_REF...$ORIGIN_REF" --)
     behind=${counts%%[[:space:]]*}
     ahead=${counts##*[[:space:]]}
-    latest=$(git describe --tags --abbrev=0 "$up" 2>/dev/null || echo "none")
-    contained=$(git describe --tags --abbrev=0 "$base" 2>/dev/null || echo "none")
+    latest=$(latest_release_tag "$UPSTREAM_REF")
+    contained=$(latest_release_tag "$base")
 
-    echo "Fork:     $(slug "$origin_url") (origin/main $(git rev-parse --short origin/main))"
-    echo "Upstream: $upstream_repo ($up $(git rev-parse --short "$up"))"
+    echo "Fork:     $(slug "$origin_url") (origin/main $(git rev-parse --short "$ORIGIN_REF"))"
+    echo "Upstream: $upstream_repo (upstream/$upstream_branch $(git rev-parse --short "$UPSTREAM_REF"))"
     echo
-    echo "Recorded in .agents/upstream.json: ${recorded_tag:-none} (${recorded_commit:0:7})"
+    echo "Recorded in .agents/upstream.json: $recorded_tag (${recorded_commit:0:7})"
     echo "Latest upstream tag in origin/main: $contained"
     echo "Latest upstream tag:                $latest"
-    echo "origin/main is $ahead commit(s) ahead of and $behind behind $up (merge base $(git rev-parse --short "$base"))"
-    if [ "$contained" != "${recorded_tag:-}" ]; then
-        echo "NOTE: .agents/upstream.json records ${recorded_tag:-nothing} but origin/main contains $contained. Update the file."
+    echo "origin/main is $ahead commit(s) ahead of and $behind behind upstream/$upstream_branch (merge base $(git rev-parse --short "$base"))"
+    if [ "$contained" != "$recorded_tag" ]; then
+        echo "NOTE: .agents/upstream.json records $recorded_tag but origin/main contains $contained. Update the file."
+    elif [ "$(upstream_tag_commit "$recorded_tag" || true)" != "$recorded_commit" ]; then
+        echo "NOTE: the commit in .agents/upstream.json is not the one upstream's $recorded_tag points at. Update the file."
     fi
     if [ "$latest" != "$contained" ]; then
         echo "A newer upstream release exists. Start with: $0 start $latest"
@@ -121,15 +153,15 @@ status() {
 
     echo
     echo "Upstream tags the fork does not have yet. This helper pushes nothing."
-    local missing tag ready="" held=""
+    local missing tag commit ready="" held=""
     missing=$(comm -23 \
-        <(git ls-remote --tags upstream | awk '{print $2}' | grep -v '\^{}$' | sed 's|^refs/tags/||' | sort) \
+        <(git for-each-ref --format='%(refname:strip=2)' "$UPSTREAM_TAGS" | sort) \
         <(git ls-remote --tags origin | awk '{print $2}' | grep -v '\^{}$' | sed 's|^refs/tags/||' | sort))
     while IFS= read -r tag; do
         [ -n "$tag" ] || continue
         if ! plain_name "$tag" || ! upstream_version_tag "$tag" || fork_release_tag "$tag"; then
             held="$held  $tag    not an upstream release tag - do not push"$'\n'
-        elif git merge-base --is-ancestor "refs/tags/$tag" origin/main 2>/dev/null; then
+        elif commit=$(upstream_tag_commit "$tag") && git merge-base --is-ancestor "$commit" "$ORIGIN_REF"; then
             ready="$ready  $tag"$'\n'
         else
             held="$held  $tag    not merged yet - do not push"$'\n'
@@ -149,7 +181,7 @@ status() {
             printf '  %s  %s\n' "$state" "$path"
             found=$((found + 1))
         fi
-    done < <(git diff --name-status --no-renames --diff-filter=MD "$base" origin/main --)
+    done < <(git diff --name-status --no-renames --diff-filter=MD "$base" "$ORIGIN_REF" --)
     echo "  $found file(s)"
 }
 
@@ -161,15 +193,16 @@ start() {
         exit 1
     fi
     prepare_upstream
-    if ! git rev-parse -q --verify "refs/tags/$tag^{commit}" >/dev/null; then
-        echo "There is no tag $tag. Upstream's latest is $(git describe --tags --abbrev=0 "upstream/$upstream_branch")." >&2
+    local commit
+    if ! commit=$(upstream_tag_commit "$tag"); then
+        echo "$upstream_repo has no tag $tag. Its latest is $(latest_release_tag "$UPSTREAM_REF")." >&2
         exit 1
     fi
-    if ! git merge-base --is-ancestor "refs/tags/$tag" "upstream/$upstream_branch"; then
+    if ! git merge-base --is-ancestor "$commit" "$UPSTREAM_REF"; then
         echo "$tag is not on $upstream_repo's $upstream_branch branch; nothing was done." >&2
         exit 1
     fi
-    if git merge-base --is-ancestor "refs/tags/$tag" origin/main; then
+    if git merge-base --is-ancestor "$commit" "$ORIGIN_REF"; then
         echo "origin/main already contains $tag."
         exit 0
     fi
@@ -179,12 +212,12 @@ start() {
         echo "$tree or the branch $branch already exists. Finish or remove it first." >&2
         exit 1
     fi
-    git -C "$main_root" worktree add -q -b "$branch" -- ".worktrees/$name" origin/main
+    git -C "$main_root" worktree add -q --no-track -b "$branch" -- ".worktrees/$name" "$ORIGIN_REF"
     cd "$tree"
     echo "Worktree: $tree"
     echo "Branch:   $branch"
     echo
-    if git merge --no-commit --no-ff "refs/tags/$tag" >/dev/null 2>&1; then
+    if git merge --no-commit --no-ff -m "Merge upstream outset $tag" "$commit" >/dev/null 2>&1; then
         echo "$tag merged with no conflicts. Nothing is committed yet."
     else
         echo "Conflicts to resolve (SKILL.md says what the fork's side of each is for):"
@@ -193,7 +226,7 @@ start() {
     echo
     echo "Next, in that worktree: resolve, update .agents/upstream.json to"
     echo "  tag    $tag"
-    echo "  commit $(git rev-parse "refs/tags/$tag^{commit}")"
+    echo "  commit $commit"
     echo "run the checks in SKILL.md, commit, push the branch to origin and open the"
     echo "pull request against the fork's main. Nothing goes to $upstream_repo, and the"
     echo "tag $tag is pushed to origin only after that pull request has merged."

@@ -154,6 +154,14 @@ is, upstream's latest tag, which upstream tags may be pushed to the fork and
 which may not, and the upstream files the fork modifies. The helper never
 pushes anything itself.
 
+It keeps upstream's tags in a namespace of their own, `refs/upstream-tags/`,
+and never in `refs/tags`, and it names every ref in full
+(`refs/remotes/origin/main`, `refs/remotes/upstream/main`). That way a tag or
+branch upstream happens to call `main`, or a local tag with an upstream
+release's name, cannot be mistaken for another ref. When you name an upstream
+tag yourself, use the full form too, as the commands below do. Do not run
+`git fetch upstream --tags`: it would copy upstream's tags into `refs/tags`.
+
 ```
 .agents/skills/upstream-sync/sync status
 ```
@@ -177,7 +185,7 @@ changed in a file since the last sync, compare the recorded commit with the
 tag.
 
 ```
-git diff "$(sed -n 's/.*"merge_base": *"\([^"]*\)".*/\1/p' .agents/upstream.json)" v4.3.0.22031 -- Outset/Utils/Logging.swift
+git diff "$(sed -n 's/.*"merge_base": *"\([^"]*\)".*/\1/p' .agents/upstream.json)" refs/upstream-tags/v4.3.0.22031 -- Outset/Utils/Logging.swift
 ```
 
 Read what upstream changed outside the conflicts too, and apply the checklist
@@ -188,7 +196,7 @@ full sha the tag points at, and `merge_base` to the same sha. Print the sha
 with this.
 
 ```
-git rev-parse 'v4.3.0.22031^{commit}'
+git rev-parse 'refs/upstream-tags/v4.3.0.22031^{commit}'
 ```
 
 The file is checked wherever it is read, because it travels with a merge and
@@ -272,12 +280,11 @@ upstream release tag at all).
 .agents/skills/upstream-sync/sync status
 ```
 
-Push only tags from the first group, one by name, to `origin`. Never push all
-tags at once: `git push --tags` would also send every tag the second group
-holds.
+Push only tags from the first group, one by name, to `origin`, from the
+upstream namespace to the fork's tags. Never push all tags at once.
 
 ```
-git push origin refs/tags/v4.3.0.22031
+git push origin refs/upstream-tags/v4.3.0.22031:refs/tags/v4.3.0.22031
 ```
 
 An upstream tag does not start a fork release. The release workflow is
@@ -351,7 +358,8 @@ The release workflow stops, and publishes nothing, when any of these fail:
   `pilot-vYYYY.MM.DD.HHMM` (checked first, before the checkout);
 - `.agents/upstream.json` lacks a repository, a tag or a full commit sha, or
   any of them holds anything but the plain characters described above;
-- a hostile tag, commit or repository is not refused
+- a hostile tag, commit or repository is not refused, or an unmerged upstream
+  tag can pass the helper's "merged" check through a ref of the same name
   (`check_upstream_ref.zsh`);
 - a package script has a syntax error, the layout test fails, or a launchd
   job definition has drifted from upstream's;
