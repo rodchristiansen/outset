@@ -7,6 +7,7 @@ on:
       - 'Package.swift'
       - 'Outset/**'
       - 'Package/Library/**'
+      - '.agents/**'
       - '.github/workflows/managed-state-keeper.yml'
   push:
     branches: [main]
@@ -15,6 +16,7 @@ on:
       - 'Package.swift'
       - 'Outset/**'
       - 'Package/Library/**'
+      - '.agents/**'
 
 jobs:
   test:
@@ -57,11 +59,13 @@ jobs:
         run: |
           set -euo pipefail
           packaging=ManagedStateKeeper/packaging
-          for script in "$packaging"/scripts/* "$packaging"/buildReleasePackage.zsh "$packaging"/tests/*.zsh; do
+          for script in "$packaging"/scripts/* "$packaging"/buildReleasePackage.zsh "$packaging"/upstream-ref "$packaging"/tests/*.zsh; do
             zsh -n "$script"
           done
+          bash -n .agents/skills/upstream-sync/sync
           "$packaging"/tests/run_layout_test.zsh
           "$packaging"/tests/check_launchd_plists.zsh
+          "$packaging"/tests/check_upstream_ref.zsh
           app="ManagedStateKeeper/build/pkg-root/Applications/Utilities/Managed State Keeper.app"
           for plist in "$app"/Contents/Library/Launch*/io.macadmins.Outset.*.plist; do
             test "$(/usr/libexec/PlistBuddy -c 'Print :BundleProgram' "$plist")" = Contents/MacOS/managedstatekeeper

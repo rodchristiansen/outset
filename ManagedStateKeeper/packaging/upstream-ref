@@ -1,0 +1,65 @@
+#!/bin/zsh --no-rcs
+#
+# Reads the upstream reference in .agents/upstream.json, checks it, and hands
+# it on. The file is data that travels with a merge, so nothing in it is
+# trusted: every value is matched against a strict pattern before use, and a
+# value is only ever passed to a tool as an argument, never pasted into
+# command text.
+#
+#   upstream-ref check <upstream.json>              succeed if every value is valid
+#   upstream-ref tag <upstream.json>                print the tag
+#   upstream-ref line <upstream.json>               print "Upstream: <repo> <tag> (<short sha>)"
+#   upstream-ref stamp <upstream.json> <Info.plist> write the tag as UpstreamVersion
+#
+#   tag         letters, digits, dot, underscore, hyphen; starts with a letter
+#               or digit; at most 64 characters; no ".." and no trailing dot
+#   commit      40 lower-case hexadecimal characters
+#   repository  owner/name, each part with the tag's character set
+
+set -u
+
+fail() {
+    print -r -- "upstream-ref: $1" >&2
+    exit 1
+}
+
+command="${1:-}"
+json="${2:-}"
+[[ -n "${command}" && -n "${json}" ]] || fail "usage: upstream-ref check|tag|line|stamp <upstream.json> [<Info.plist>]"
+[[ -f "${json}" ]] || fail "no such file: ${json}"
+
+value() {
+    /usr/bin/plutil -extract "$1" raw -o - -- "${json}" 2>/dev/null
+}
+
+repository="$(value repository)" || fail "${json} has no repository"
+tag="$(value tag)" || fail "${json} has no tag"
+commit="$(value commit)" || fail "${json} has no commit"
+
+name='[A-Za-z0-9][A-Za-z0-9._-]{0,63}'
+[[ "${tag}" =~ "^${name}\$" && "${tag}" != *..* && "${tag}" != *. ]] ||
+    fail "the tag in ${json} is not a plain release tag"
+[[ "${commit}" =~ '^[0-9a-f]{40}$' ]] ||
+    fail "the commit in ${json} is not a full sha"
+[[ "${repository}" =~ "^${name}/${name}\$" && "${repository}" != *..* ]] ||
+    fail "the repository in ${json} is not owner/name"
+
+case "${command}" in
+    check)
+        ;;
+    tag)
+        print -r -- "${tag}"
+        ;;
+    line)
+        print -r -- "Upstream: ${repository} ${tag} (${commit[1,7]})"
+        ;;
+    stamp)
+        plist="${3:-}"
+        [[ -f "${plist}" ]] || fail "no such file: ${plist}"
+        /usr/bin/plutil -replace UpstreamVersion -string "${tag}" -- "${plist}" ||
+            fail "could not write UpstreamVersion to ${plist}"
+        ;;
+    *)
+        fail "unknown command: ${command}"
+        ;;
+esac

@@ -1,0 +1,127 @@
+#!/bin/zsh --no-rcs
+#
+# The upstream reference in .agents/upstream.json arrives with a merge, so it
+# is treated as untrusted. This check shows that packaging/upstream-ref and
+# the upstream-sync helper accept the committed file and a plain tag, and
+# refuse a tag, commit or repository carrying shell text, spaces, quotes or
+# an option, without running any of it.
+#
+#   ManagedStateKeeper/packaging/tests/check_upstream_ref.zsh
+
+set -u
+
+PACKAGING="${0:A:h:h}"
+REPO_ROOT="${PACKAGING:h:h}"
+REF="${PACKAGING}/upstream-ref"
+SYNC="${REPO_ROOT}/.agents/skills/upstream-sync/sync"
+WORK="$(/usr/bin/mktemp -d)"
+trap '/bin/rm -rf "${WORK}"' EXIT
+MARKER="${WORK}/ran"
+GOOD_COMMIT="0123456789abcdef0123456789abcdef01234567"
+
+failures=0
+check() {
+    if eval "$2"; then
+        print "PASS  $1"
+    else
+        print "FAIL  $1"
+        failures=$(( failures + 1 ))
+    fi
+}
+
+# Write an upstream.json whose values are exactly the given strings.
+write_json() {
+    /bin/rm -f "${WORK}/upstream.json"
+    /usr/bin/plutil -create xml1 "${WORK}/upstream.json"
+    /usr/bin/plutil -insert repository -string "$1" -- "${WORK}/upstream.json"
+    /usr/bin/plutil -insert tag -string "$2" -- "${WORK}/upstream.json"
+    /usr/bin/plutil -insert commit -string "$3" -- "${WORK}/upstream.json"
+    /usr/bin/plutil -convert json -- "${WORK}/upstream.json"
+}
+
+new_plist() {
+    print '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleName</key><string>Test</string></dict></plist>' > "${WORK}/Info.plist"
+}
+
+# The committed file and a plain reference are accepted.
+check "committed .agents/upstream.json is valid" '"${REF}" check "${REPO_ROOT}/.agents/upstream.json"'
+write_json "example/outset" "v4.3.0.22031" "${GOOD_COMMIT}"
+new_plist
+check "plain tag is stamped" \
+    '"${REF}" stamp "${WORK}/upstream.json" "${WORK}/Info.plist" && [[ "$(/usr/libexec/PlistBuddy -c "Print :UpstreamVersion" "${WORK}/Info.plist")" == v4.3.0.22031 ]]'
+check "release-notes line is exact" \
+    '[[ "$("${REF}" line "${WORK}/upstream.json")" == "Upstream: example/outset v4.3.0.22031 (0123456)" ]]'
+
+long_tag="v$(printf '9%.0s' {1..80})"
+
+# Hostile or malformed tags are refused by every command, and nothing runs.
+bad_tags=(
+    "v1; touch ${MARKER}"
+    "v1 && touch ${MARKER}"
+    "v1\$(touch ${MARKER})"
+    "v1\`touch ${MARKER}\`"
+    "v1 with spaces"
+    "v1\"quoted"
+    "v1'quoted"
+    "v1 string x\" -c \"Add :Injected string yes"
+    "-v1"
+    "--option"
+    "v1/../x"
+    "v1..2"
+    "v1."
+    ""
+    "${long_tag}"
+)
+for tag in "${bad_tags[@]}"; do
+    write_json "example/outset" "${tag}" "${GOOD_COMMIT}"
+    new_plist
+    refused=1
+    for command in check tag line; do
+        "${REF}" "${command}" "${WORK}/upstream.json" >/dev/null 2>&1 && refused=0
+    done
+    "${REF}" stamp "${WORK}/upstream.json" "${WORK}/Info.plist" >/dev/null 2>&1 && refused=0
+    check "tag refused: ${(q+)tag[1,40]}" \
+        '[[ ${refused} -eq 1 && ! -e "${MARKER}" ]] && ! /usr/libexec/PlistBuddy -c "Print :UpstreamVersion" "${WORK}/Info.plist" >/dev/null 2>&1 && ! /usr/libexec/PlistBuddy -c "Print :Injected" "${WORK}/Info.plist" >/dev/null 2>&1'
+done
+
+# Commit and repository are checked the same way.
+for commit in "0123456" "${GOOD_COMMIT}; touch ${MARKER}" "${GOOD_COMMIT:u}" "zz23456789abcdef0123456789abcdef01234567"; do
+    write_json "example/outset" "v1.0.0" "${commit}"
+    check "commit refused: ${(q+)commit[1,40]}" '! "${REF}" check "${WORK}/upstream.json" 2>/dev/null && [[ ! -e "${MARKER}" ]]'
+done
+for repository in "outset" "example/outset; touch ${MARKER}" "example/out set" "-x/outset" "a/b/c" "example/../outset"; do
+    write_json "${repository}" "v1.0.0" "${GOOD_COMMIT}"
+    check "repository refused: ${(q+)repository[1,40]}" '! "${REF}" check "${WORK}/upstream.json" 2>/dev/null && [[ ! -e "${MARKER}" ]]'
+done
+
+# The sync helper refuses the same kind of argument before it touches git,
+# and refuses a fork release name, which would start a release if pushed.
+branches_before="$(/usr/bin/git -C "${REPO_ROOT}" branch --list 'sync/*')"
+for tag in "v1; touch ${MARKER}" "v1 2" "v1'x" "-v1" "--upload-pack=touch ${MARKER}" "v2026.10.13.0103" "pilot-v2026.12.01.1540" "v4.0-Beta-1" "main"; do
+    check "sync start refused: ${(q+)tag[1,40]}" \
+        '! (cd "${REPO_ROOT}" && "${SYNC}" start "${tag}") >/dev/null 2>&1 && [[ ! -e "${MARKER}" ]]'
+done
+check "sync start created no branch" \
+    '[[ "$(/usr/bin/git -C "${REPO_ROOT}" branch --list "sync/*")" == "${branches_before}" ]]'
+
+# The helper also refuses a hostile upstream.json, in a scratch repository.
+/usr/bin/git init -q "${WORK}/repo"
+/usr/bin/git -C "${WORK}/repo" remote add origin https://github.com/example/fork.git
+/bin/mkdir -p "${WORK}/repo/.agents"
+for field in tag default_branch repository; do
+    print -r -- '{
+  "repository": "example/outset",
+  "default_branch": "main",
+  "tag": "v1.0.0",
+  "commit": "'"${GOOD_COMMIT}"'"
+}' | /usr/bin/sed "s|\"${field}\": \"[^\"]*\"|\"${field}\": \"x; touch ${MARKER}\"|" > "${WORK}/repo/.agents/upstream.json"
+    check "sync refuses a hostile ${field} in upstream.json" \
+        '! (cd "${WORK}/repo" && "${SYNC}" status) >/dev/null 2>&1 && [[ ! -e "${MARKER}" ]] && [[ "$(/usr/bin/git -C "${WORK}/repo" remote)" == origin ]]'
+done
+
+print
+if (( failures > 0 )); then
+    print "${failures} check(s) failed"
+    exit 1
+fi
+print "All upstream reference checks passed"

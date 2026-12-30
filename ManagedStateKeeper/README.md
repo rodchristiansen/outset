@@ -88,7 +88,8 @@ repository shares with upstream outset merge without conflict:
 | `packaging/buildReleasePackage.zsh` | Builds `Outset-<version>.pkg` from the app bundle |
 | `packaging/scripts/` | `preinstall`, `postinstall`, `managedstatekeeper-postinstall` and `outset-layout` |
 | `packaging/launchd/` | The launchd job definitions, naming the executable inside the app |
-| `packaging/tests/` | `run_layout_test.zsh` checks the install layout against a temporary folder; `check_launchd_plists.zsh` checks the job definitions against upstream's |
+| `packaging/upstream-ref` | Reads and checks `.agents/upstream.json`, and stamps the upstream tag into `Info.plist` as `UpstreamVersion` |
+| `packaging/tests/` | `run_layout_test.zsh` checks the install layout against a temporary folder; `check_launchd_plists.zsh` checks the job definitions against upstream's; `check_upstream_ref.zsh` checks that a hostile upstream reference is refused |
 
 Upstream's `Package/`, `Outset.xcodeproj`, `build_outset.zsh`, its integration
 tests and its documentation stay as upstream has them. They still describe

@@ -54,7 +54,7 @@ Fork-only paths. Upstream has none of these, so they never conflict:
 | Path | What it is |
 |---|---|
 | `ManagedStateKeeper/` | The app: window, helper, tests, `Makefile` |
-| `ManagedStateKeeper/packaging/` | Everything the package is built from: `buildReleasePackage.zsh`, `scripts/`, `launchd/`, `tests/`, `resources/` |
+| `ManagedStateKeeper/packaging/` | Everything the package is built from: `buildReleasePackage.zsh`, `upstream-ref`, `scripts/`, `launchd/`, `tests/`, `resources/` |
 | `Package.swift` (root) | Builds `Outset/` as the `OutsetEngine` library |
 | `Outset/Utils/SessionLog.swift` | Per-run log sessions |
 | `.github/workflows/release.yml`, `.github/workflows/managed-state-keeper.yml` | The fork's release and test workflows |
@@ -150,8 +150,9 @@ the unit tests and the app build are heavy, and nothing here needs a screen.
 
 See where the fork stands. This adds the `upstream` remote if it is missing,
 disables pushing to it, fetches, and prints how far ahead and behind the fork
-is, upstream's latest tag, upstream tags the fork lacks, and the upstream
-files the fork modifies.
+is, upstream's latest tag, which upstream tags may be pushed to the fork and
+which may not, and the upstream files the fork modifies. The helper never
+pushes anything itself.
 
 ```
 .agents/skills/upstream-sync/sync status
@@ -188,6 +189,21 @@ with this.
 
 ```
 git rev-parse 'v4.3.0.22031^{commit}'
+```
+
+The file is checked wherever it is read, because it travels with a merge and
+its values end up in a build and in release notes. A tag may hold only
+letters, digits, dots, underscores and hyphens, starts with a letter or
+digit, and is at most 64 characters; the commit is a full lower-case sha; the
+repository is `owner/name`. Anything else stops the build. Confirm the file
+is valid, and that hostile values are refused, with these.
+
+```
+ManagedStateKeeper/packaging/upstream-ref check .agents/upstream.json
+```
+
+```
+ManagedStateKeeper/packaging/tests/check_upstream_ref.zsh
 ```
 
 Check the package sources. The first test runs the install layout against a
@@ -239,17 +255,34 @@ gh pr create --repo <fork-owner>/outset --base main --title "Merge upstream outs
 Merge it with a merge commit, not a squash: a squash drops upstream's commits
 from the history, and the next sync then conflicts on everything again.
 
-Upstream's release tags are kept in the fork as references. After the pull
-request is merged, fetch them and push them to `origin` only. They do not
-start a release: the release workflow runs only for date-stamped tags.
+Upstream's release tags are kept in the fork as references, under two rules.
+
+- An upstream tag reaches the fork only after the sync pull request that
+  contains it has merged into the fork's `main`. A tag for upstream code that
+  is not merged yet would make unreviewed code look approved, so it is not
+  pushed.
+- Tags are pushed to `origin` only. Nothing is pushed to `upstream`.
+
+After the merge, run `status` again. It lists the upstream tags the fork
+lacks in two groups: those already contained in `origin/main`, which may be
+pushed, and those to leave alone ("not merged yet - do not push", or not an
+upstream release tag at all).
 
 ```
-git fetch upstream --tags
+.agents/skills/upstream-sync/sync status
 ```
 
+Push only tags from the first group, one by name, to `origin`. Never push all
+tags at once: `git push --tags` would also send every tag the second group
+holds.
+
 ```
-git push origin v4.3.0.22031
+git push origin refs/tags/v4.3.0.22031
 ```
+
+An upstream tag does not start a fork release. The release workflow is
+triggered only by the fork's own date-stamped names, and its first step stops
+the run for any other name.
 
 When the pull request is merged, remove the worktree and the branch.
 
@@ -314,7 +347,12 @@ disagrees with what `main` contains.
 
 The release workflow stops, and publishes nothing, when any of these fail:
 
-- `.agents/upstream.json` lacks a repository, a tag or a full commit sha;
+- the run was not started by a tag named `vYYYY.MM.DD.HHMM` or
+  `pilot-vYYYY.MM.DD.HHMM` (checked first, before the checkout);
+- `.agents/upstream.json` lacks a repository, a tag or a full commit sha, or
+  any of them holds anything but the plain characters described above;
+- a hostile tag, commit or repository is not refused
+  (`check_upstream_ref.zsh`);
 - a package script has a syntax error, the layout test fails, or a launchd
   job definition has drifted from upstream's;
 - the built app's `UpstreamVersion` or date version is not what was asked;

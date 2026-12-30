@@ -2,11 +2,12 @@ name: Release
 
 on:
   push:
-    # Release tags are date stamps, vYYYY.MM.DD.HHMM. Upstream outset's own
-    # tags (v4.x) are kept in this repository as references and never release.
+    # Release tags are the fork's own date stamps, vYYYY.MM.DD.HHMM, with
+    # pilot- in front for a pre-release. Nothing else starts a release: upstream
+    # outset's version tags (v4.x) are kept here as references only.
     tags:
-      - 'v[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9].[0-9][0-9][0-9][0-9]'
-      - 'pilot-v[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9].[0-9][0-9][0-9][0-9]'
+      - 'v20[0-9][0-9].[0-9][0-9].[0-9][0-9].[0-9][0-9][0-9][0-9]'
+      - 'pilot-v20[0-9][0-9].[0-9][0-9].[0-9][0-9].[0-9][0-9][0-9][0-9]'
   workflow_dispatch:
 
 permissions:
@@ -16,6 +17,20 @@ jobs:
   release:
     runs-on: xcode-27
     steps:
+      # First, before anything is checked out or built: only a date-stamped
+      # tag is a release. A branch, an upstream version tag or any other name
+      # stops here.
+      - name: Version from tag
+        id: ver
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" != tag ||
+                ! "$GITHUB_REF_NAME" =~ ^(pilot-)?v(20[0-9]{2}\.[0-9]{2}\.[0-9]{2}\.[0-9]{4})$ ]]; then
+            echo "::error::A release needs a tag named vYYYY.MM.DD.HHMM or pilot-vYYYY.MM.DD.HHMM, got $GITHUB_REF_TYPE $GITHUB_REF_NAME"
+            exit 1
+          fi
+          echo "VERSION=${BASH_REMATCH[2]}" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@v4
       # Every macOS job builds with Xcode 27, which the app icons need: an older
       # actool drops their light and dark appearances. The xcode-27 image ships
@@ -37,42 +52,30 @@ jobs:
           xcodebuild -version
           xcrun --show-sdk-version
 
-      - name: Version from tag
-        id: ver
-        run: |
-          version="${GITHUB_REF_NAME#pilot-}"
-          version="${version#v}"
-          if [[ "$GITHUB_REF_NAME" == pilot-v* && ! "$version" =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]{4}$ ]]; then
-            echo "Expected pilot-vYYYY.MM.DD.HHMM, got $GITHUB_REF_NAME" >&2
-            exit 1
-          fi
-          echo "VERSION=$version" >> "$GITHUB_OUTPUT"
-
       # Every release names the upstream outset release it is based on, from
       # .agents/upstream.json: in the release notes and in the app's Info.plist.
+      # upstream-ref refuses a tag, commit or repository that is not plainly
+      # one, and later steps receive the values through env, never as script text.
       - name: Upstream reference
         id: upstream
         run: |
           set -euo pipefail
-          repository=$(/usr/bin/plutil -extract repository raw -o - .agents/upstream.json)
-          tag=$(/usr/bin/plutil -extract tag raw -o - .agents/upstream.json)
-          commit=$(/usr/bin/plutil -extract commit raw -o - .agents/upstream.json)
-          if [[ -z "$repository" || -z "$tag" || ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::.agents/upstream.json needs repository, tag and a full commit sha"
-            exit 1
-          fi
-          echo "TAG=$tag" >> "$GITHUB_OUTPUT"
-          echo "LINE=Upstream: $repository $tag (${commit:0:7})" >> "$GITHUB_OUTPUT"
+          ref=ManagedStateKeeper/packaging/upstream-ref
+          "$ref" check .agents/upstream.json
+          echo "TAG=$("$ref" tag .agents/upstream.json)" >> "$GITHUB_OUTPUT"
+          echo "LINE=$("$ref" line .agents/upstream.json)" >> "$GITHUB_OUTPUT"
 
       - name: Package script checks
         run: |
           set -euo pipefail
           packaging=ManagedStateKeeper/packaging
-          for script in "$packaging"/scripts/* "$packaging"/buildReleasePackage.zsh "$packaging"/tests/*.zsh; do
+          for script in "$packaging"/scripts/* "$packaging"/buildReleasePackage.zsh "$packaging"/upstream-ref "$packaging"/tests/*.zsh; do
             zsh -n "$script"
           done
+          bash -n .agents/skills/upstream-sync/sync
           "$packaging"/tests/run_layout_test.zsh
           "$packaging"/tests/check_launchd_plists.zsh
+          "$packaging"/tests/check_upstream_ref.zsh
 
       - name: Build Managed State Keeper.app (unsigned)
         working-directory: ManagedStateKeeper
