@@ -1,0 +1,180 @@
+#!/bin/zsh --no-rcs
+
+#  Postinstall script for outset
+#
+#  Created by Bart Reardon on 9/1/2023.
+#
+
+LD_ROOT="/Library/LaunchDaemons"
+LA_ROOT="/Library/LaunchAgents"
+
+# One app, one executable: the engine, the window and the privileged helper
+# are all /Applications/Utilities/Managed State Keeper.app. The preinstall
+# refuses a Mac too old to run it, so nothing else is tried here.
+APP_PATH="/Applications/Utilities/Managed State Keeper.app"
+ENGINE="managedstatekeeper"
+APP_ROOT="${APP_PATH}/Contents"
+if [[ ! -x "${APP_ROOT}/MacOS/${ENGINE}" ||
+      ! -f "${APP_ROOT}/Library/LaunchDaemons/io.macadmins.Outset.boot.plist" ]]; then
+    echo "Missing ${APP_ROOT}/MacOS/${ENGINE} or its bundled job definitions." >&2
+    exit 1
+fi
+
+# register the app bundle
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister "${APP_PATH}"
+
+# The managed log directory belongs to root alone: root:wheel 0755, files 0644.
+# User-context runs log to ~/Library/Logs/Managed State instead. A symlink or
+# anything other than a real folder at either level is refused, not followed.
+# Builds before this one made the folder world-writable (1777) and its files
+# 0666; the --boot run below resets everything inside it to root's and drops
+# any symlink or hard link it finds there.
+MANAGED_STATE_DIR="/Library/Managed State"
+MANAGED_LOG_DIR="${MANAGED_STATE_DIR}/logs"
+for dir in "${MANAGED_STATE_DIR}" "${MANAGED_LOG_DIR}"; do
+    if [ -L "${dir}" ] || { [ -e "${dir}" ] && [ ! -d "${dir}" ]; }; then
+        echo "Refusing ${dir}: it is not a real folder. Root logs stay off it."
+        break
+    fi
+    /bin/mkdir -p -m 755 "${dir}"
+    /usr/sbin/chown -h root:wheel "${dir}"
+    /bin/chmod -h 755 "${dir}"
+done
+
+## LaunchDaemons
+DAEMONS=(
+  "${LD_ROOT}/io.macadmins.Outset.boot.plist"
+  "${LD_ROOT}/io.macadmins.Outset.cleanup.plist"
+  "${LD_ROOT}/io.macadmins.Outset.login-privileged.plist"
+  "${LD_ROOT}/io.macadmins.Outset.on-demand-privileged.plist"
+)
+
+## LaunchAgents
+AGENTS=(
+  "${LA_ROOT}/io.macadmins.Outset.login.plist"
+  "${LA_ROOT}/io.macadmins.Outset.on-demand.plist"
+  "${LA_ROOT}/io.macadmins.Outset.login-window.plist"
+)
+
+# Service Management can't register the LoginWindow job from the installer
+# session. Keep system launchd jobs in their original domains and copy their
+# definitions from the app. The bundled form uses a relative program; launchd
+# gets the absolute path of the executable inside the app.
+install_job() {
+    local destination="$1" source="${APP_ROOT}$1" stage plist label role
+    label="${destination:t:r}"
+    role="--${label#io.macadmins.Outset.}"
+    if [[ "$(/usr/libexec/PlistBuddy -c 'Print :Label' "$source")" != "$label" ||
+          "$(/usr/libexec/PlistBuddy -c 'Print :BundleProgram' "$source")" != Contents/MacOS/managedstatekeeper ||
+          "$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:1' "$source")" != "$role" ]]; then
+        echo "Invalid bundled job definition: $source" >&2
+        return 1
+    fi
+    if [[ "$role" == --boot && "$(/usr/libexec/PlistBuddy -c 'Print :RunAtLoad' "$source")" != true ]]; then
+        echo "The bundled boot job must run when loaded: $source" >&2
+        return 1
+    fi
+    stage=$(/usr/bin/mktemp -d "${destination:h}/.outset.XXXXXX") || return 1
+    plist="$stage/${destination:t}"
+    if ! /bin/cp "$source" "$plist" ||
+       ! /usr/libexec/PlistBuddy -c 'Delete :BundleProgram' "$plist" ||
+       ! /usr/libexec/PlistBuddy -c "Set :ProgramArguments:0 ${APP_ROOT}/MacOS/$ENGINE" "$plist" ||
+       ! /usr/bin/plutil -lint "$plist" >/dev/null ||
+       ! /usr/sbin/chown root:wheel "$plist" ||
+       ! /bin/chmod 644 "$plist" ||
+       ! /bin/mv -f "$plist" "$destination"; then
+        /bin/rm -f "$plist"
+        /bin/rmdir "$stage"
+        return 1
+    fi
+    /bin/rmdir "$stage"
+}
+
+managed_job_ready() {
+    local job="$1" executable="${APP_ROOT}/MacOS/$ENGINE" role="$2"
+    [[ "$job" == *"program = ${executable}"$'\n'* &&
+       "$job" == *"arguments = {"$'\n\t\t'"${executable}"$'\n\t\t'"${role}"$'\n\t}'* ]]
+}
+
+reload_managed_daemon() {
+    local plist="$1" label role job state attempt output
+    label=$(/usr/libexec/PlistBuddy -c 'Print :Label' "$plist") || return 1
+    role="--${label#io.macadmins.Outset.}"
+    if job=$(/bin/launchctl print "system/$label" 2>/dev/null); then
+        if managed_job_ready "$job" "$role"; then
+            if [[ "$role" == --boot ]]; then
+                # No -k: launchd reuses an instance already in progress.
+                /bin/launchctl kickstart "system/$label" || return 1
+            fi
+            return 0
+        fi
+        state=$(printf '%s\n' "$job" | /usr/bin/awk '/^[[:space:]]*state = / {print $3; exit}')
+        if [[ "$state" == running ]]; then
+            echo "$label is running. The new definition will take effect at the next boot."
+            return 0
+        fi
+        /bin/launchctl bootout "system/$label" || return 1
+    fi
+
+    for attempt in {1..10}; do
+        output=$(/bin/launchctl bootstrap system "$plist" 2>&1)
+        job=$(/bin/launchctl print "system/$label" 2>/dev/null)
+        if managed_job_ready "$job" "$role"; then
+            return 0
+        fi
+        echo "$label: registration attempt $attempt did not load the expected app command: $output" >&2
+        if (( attempt < 10 )); then /bin/sleep 1; fi
+    done
+    echo "Could not load $label from $plist" >&2
+    return 1
+}
+
+for daemon in ${DAEMONS}; do
+    install_job "$daemon" || exit 1
+    reload_managed_daemon "$daemon" || exit 1
+done
+
+for agent in ${AGENTS}; do
+    install_job "$agent" || exit 1
+done
+
+# An agent that a signed-in user's session loaded from the engine bundle older
+# builds installed (/usr/local/outset/Outset.app) is released here, because
+# that bundle is removed below. Nothing in that bundle is run. The on-demand
+# agent is loaded again from the new definition; it only waits for its trigger
+# file. The login agents run at load, so they load at the user's next login.
+# A job that already runs the app's executable is left alone.
+LEGACY_ENGINE="/usr/local/outset/Outset.app/Contents/MacOS/Outset"
+release_legacy_agents() {
+    local uid agent label job
+    for uid in $(/bin/ps -axo uid=,comm= | /usr/bin/awk '$2 ~ /\/loginwindow$/ && $1 > 0 { print $1 }' | /usr/bin/sort -un); do
+        for agent in ${AGENTS}; do
+            label="${agent:t:r}"
+            job=$(/bin/launchctl print "gui/${uid}/${label}" 2>/dev/null) || continue
+            [[ "$job" == *"program = ${LEGACY_ENGINE}"$'\n'* ]] || continue
+            /bin/launchctl bootout "gui/${uid}/${label}" 2>/dev/null
+            echo "Released ${label} for user ${uid}"
+            if [[ "$label" == io.macadmins.Outset.on-demand ]]; then
+                /bin/launchctl bootstrap "gui/${uid}" "$agent" 2>/dev/null ||
+                    echo "${label} loads for user ${uid} at the next login"
+            fi
+        done
+    done
+}
+release_legacy_agents
+
+# Register the bundled privileged service. Let PackageKit report a failure
+# so a successful package receipt cannot mask a missing service.
+MSK_POSTINSTALL="${0:A:h}/managedstatekeeper-postinstall"
+if [ -x "${MSK_POSTINSTALL}" ]; then
+    "${MSK_POSTINSTALL}" "$@" || exit 1
+fi
+
+# Finish the install layout: remove the command link and the engine bundle
+# that older builds left in /usr/local/outset, and put the app's executable
+# on PATH through /etc/paths.d. The script folders and the old logs folder,
+# /usr/local/outset/logs, are not touched.
+OUTSET_LAYOUT="${0:A:h}/outset-layout"
+"${OUTSET_LAYOUT}" "$@" || exit 1
+
+exit 0

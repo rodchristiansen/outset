@@ -6,6 +6,8 @@ on:
       - 'ManagedStateKeeper/**'
       - 'Package.swift'
       - 'Outset/**'
+      - 'Package/Library/**'
+      - '.agents/**'
       - '.github/workflows/managed-state-keeper.yml'
   push:
     branches: [main]
@@ -13,6 +15,8 @@ on:
       - 'ManagedStateKeeper/**'
       - 'Package.swift'
       - 'Outset/**'
+      - 'Package/Library/**'
+      - '.agents/**'
 
 jobs:
   test:
@@ -48,3 +52,28 @@ jobs:
           swift test
           # The bundle ships inside the outset package; there is no package of its own.
           make app
+      # The package installs this app and nothing else: no engine bundle and no
+      # link under /usr/local/outset, and PATH through /etc/paths.d/outset.
+      - name: Package layout
+        working-directory: .
+        run: |
+          set -euo pipefail
+          packaging=ManagedStateKeeper/packaging
+          for script in "$packaging"/scripts/* "$packaging"/buildReleasePackage.zsh "$packaging"/upstream-ref "$packaging"/tests/*.zsh; do
+            zsh -n "$script"
+          done
+          bash -n .agents/skills/upstream-sync/sync
+          "$packaging"/tests/run_layout_test.zsh
+          "$packaging"/tests/check_launchd_plists.zsh
+          "$packaging"/tests/check_upstream_ref.zsh
+          app="ManagedStateKeeper/build/pkg-root/Applications/Utilities/Managed State Keeper.app"
+          for plist in "$app"/Contents/Library/Launch*/io.macadmins.Outset.*.plist; do
+            test "$(/usr/libexec/PlistBuddy -c 'Print :BundleProgram' "$plist")" = Contents/MacOS/managedstatekeeper
+          done
+          ManagedStateKeeper/packaging/buildReleasePackage.zsh 0000.00.00.0000 "$app" "$RUNNER_TEMP/pkg"
+          payload=$(pkgutil --payload-files "$RUNNER_TEMP/pkg/Outset-0000.00.00.0000.pkg" | grep -v "/[.]_")
+          grep -qx './private/etc/paths.d/outset' <<< "$payload"
+          if grep -E '^\./usr/|Outset\.app' <<< "$payload"; then
+            echo "The package must not install under /usr or carry Outset.app" >&2
+            exit 1
+          fi

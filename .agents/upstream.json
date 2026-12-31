@@ -1,0 +1,8 @@
+{
+  "repository": "macadmins/outset",
+  "url": "https://github.com/macadmins/outset.git",
+  "default_branch": "main",
+  "tag": "v4.3.0.22014",
+  "commit": "b04be4c6db33351055f9cb7e87aa7fd9c21db8f8",
+  "merge_base": "0ccd6346bf2db42e8c2d9f08f7a82a2cd854387e"
+}

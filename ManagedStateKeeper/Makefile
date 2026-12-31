@@ -3,7 +3,7 @@
 # Managed State Keeper build
 # Builds the app bundle, with its helper and LaunchDaemon plist inside, at
 # build/pkg-root/Applications/Utilities. There is no separate package: the
-# release puts the bundle into the outset package (Package/buildReleasePackage.zsh).
+# release puts the bundle into the outset package (packaging/buildReleasePackage.zsh).
 # With SIGNING_IDENTITY_APP set it signs the bundle; without it the bundle is
 # left unsigned, as the public release does. An unsigned helper refuses every
 # client by design.
@@ -24,6 +24,12 @@ APP_CONTENTS = $(PKG_ROOT)/$(APP_BUNDLE_PATH)/Contents
 APP_EXECUTABLE = managedstatekeeper
 HELPER_LABEL = io.macadmins.Outset.helper
 APP_IDENTIFIER = io.macadmins.Outset.gui
+
+# The upstream outset release this build is based on, recorded in
+# .agents/upstream.json and stamped into Info.plist as UpstreamVersion. The
+# app's own version stays the date stamp above. packaging/upstream-ref reads
+# and checks the file; its values never become part of a recipe's text.
+UPSTREAM_JSON = ../.agents/upstream.json
 
 # The output path differs between toolchains, so ask SwiftPM for it.
 SWIFT_BUILD_DIR = $(shell swift build -c release --arch arm64 --show-bin-path)
@@ -96,10 +102,11 @@ app: build
 	@sed -e 's/{{MARKETING_VERSION}}/$(MARKETING_VERSION)/g' \
 	     -e 's/{{BUILD_NUMBER}}/$(BUILD_NUMBER)/g' \
 	     packaging/resources/Info.plist.template > "$(APP_CONTENTS)/Info.plist"
+	@packaging/upstream-ref stamp "$(UPSTREAM_JSON)" "$(APP_CONTENTS)/Info.plist"
 	@cp packaging/LaunchDaemons/$(HELPER_LABEL).plist "$(APP_CONTENTS)/Library/LaunchDaemons/"
 	@set -e; for kind in LaunchDaemons LaunchAgents; do \
 		mkdir -p "$(APP_CONTENTS)/Library/$$kind"; \
-		for source in ../Package/Library/$$kind/*.plist; do \
+		for source in packaging/launchd/$$kind/*.plist; do \
 			plist="$(APP_CONTENTS)/Library/$$kind/$${source##*/}"; \
 			cp "$$source" "$$plist"; \
 			/usr/libexec/PlistBuddy -c 'Delete :Program' "$$plist"; \

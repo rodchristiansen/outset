@@ -1,0 +1,57 @@
+#!/bin/zsh --no-rcs
+
+#  preinstall.sh
+#  Outset
+#
+#  Created by Bart Reardon on 25/3/2023.
+#
+
+# The one executable this package installs is Managed State Keeper, which
+# needs macOS 14. Refuse an older Mac here, before anything is replaced, so
+# whatever it runs today keeps working.
+MINIMUM_MACOS=14
+macos_version="$(/usr/bin/sw_vers -productVersion)"
+if (( ${macos_version%%.*} < MINIMUM_MACOS )); then
+    echo "Outset needs macOS ${MINIMUM_MACOS} or later; this Mac runs ${macos_version}. Nothing was changed." >&2
+    exit 1
+fi
+
+## Unload and remove the launchd jobs of outset 3.0.3 or earlier
+# (com.github.outset.*). Nothing else of that version is migrated: nothing is
+# copied or created under /usr/local/outset here.
+
+LD_ROOT="/Library/LaunchDaemons"
+LA_ROOT="/Library/LaunchAgents"
+
+USER_ID=$(/usr/bin/id -u "$(/usr/bin/stat -f %Su /dev/console)")
+
+## LaunchDaemons
+DAEMONS=(
+    "${LD_ROOT}/com.github.outset.boot.plist"
+    "${LD_ROOT}/com.github.outset.cleanup.plist"
+    "${LD_ROOT}/com.github.outset.login-privileged.plist"
+)
+
+## LaunchAgents
+AGENTS=(
+    "${LA_ROOT}/com.github.outset.login.plist"
+    "${LA_ROOT}/com.github.outset.on-demand.plist"
+)
+
+for daemon in ${DAEMONS}; do
+    if [[ -e "${daemon}" || -L "${daemon}" ]]; then
+        /bin/launchctl bootout "system/${daemon:t:r}" 2>/dev/null
+        /bin/rm -fv "${daemon}"
+    fi
+done
+
+for agent in ${AGENTS}; do
+    if [[ -e "${agent}" || -L "${agent}" ]]; then
+        if [[ ${USER_ID} -ne 0 ]]; then
+            /bin/launchctl bootout "gui/${USER_ID}/${agent:t:r}" 2>/dev/null
+        fi
+        /bin/rm -fv "${agent}"
+    fi
+done
+
+exit 0

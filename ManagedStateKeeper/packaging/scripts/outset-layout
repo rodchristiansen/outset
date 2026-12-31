@@ -1,0 +1,93 @@
+#!/bin/zsh --no-rcs
+# Install layout for outset, called from the outset postinstall with the
+# installer's arguments. One app holds the one executable, nothing is linked
+# to it, and PATH finds it through /etc/paths.d:
+#
+#   /Applications/Utilities/Managed State Keeper.app/Contents/MacOS/managedstatekeeper
+#   /etc/paths.d/outset
+#
+# Older builds also installed a command at /usr/local/outset/outset (a wrapper
+# script, later a link to the app's executable) and the engine bundle
+# /usr/local/outset/Outset.app. Both are removed here. Nothing else under
+# /usr/local/outset is touched: the script folders, share and backup belong to
+# the Mac's administrator. That includes the old logs folder: logs written
+# before this layout stay in /usr/local/outset/logs, and nothing here reads,
+# copies, moves or deletes them.
+
+TARGET="${3:-/}"
+TARGET="${TARGET%/}"
+OUTSET_ROOT="${TARGET}/usr/local/outset"
+LEGACY_COMMAND="${OUTSET_ROOT}/outset"
+LEGACY_APP="${OUTSET_ROOT}/Outset.app"
+LEGACY_ENGINE="/usr/local/outset/Outset.app/Contents/MacOS/Outset"
+LEGACY_BIN_LINK="${TARGET}/usr/local/bin/outset"
+APP_MACOS="/Applications/Utilities/Managed State Keeper.app/Contents/MacOS"
+PATHS_DIR="${TARGET}/private/etc/paths.d"
+PATHS_FILE="${PATHS_DIR}/outset"
+LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+
+# True when every folder from the target root down to "$1" is a real folder.
+# Nothing is removed through a link: a link in the way could point anywhere.
+real_folder_chain() {
+    local dir="${TARGET}" part
+    for part in ${(s:/:)1}; do
+        dir="${dir}/${part}"
+        [[ -d "${dir}" && ! -L "${dir}" ]] || return 1
+    done
+}
+
+if real_folder_chain usr/local/outset; then
+    # The command: a link or a plain file, never a folder. A link is removed
+    # itself, not what it points at.
+    if [[ -L "${LEGACY_COMMAND}" || -f "${LEGACY_COMMAND}" ]]; then
+        /bin/rm -f "${LEGACY_COMMAND}" || exit 1
+        echo "Removed ${LEGACY_COMMAND}"
+    fi
+
+    # The engine bundle. Nothing in it is run. A link of that name is removed
+    # itself and never followed; rm -rf does not follow links inside a folder.
+    if [[ -L "${LEGACY_APP}" ]]; then
+        /bin/rm -f "${LEGACY_APP}" || exit 1
+        echo "Removed the link ${LEGACY_APP}"
+    elif [[ -d "${LEGACY_APP}" ]]; then
+        if [[ -z "${TARGET}" ]]; then
+            "${LSREGISTER}" -u "${LEGACY_APP}" 2>/dev/null
+        fi
+        /bin/rm -rf "${LEGACY_APP}" || exit 1
+        echo "Removed ${LEGACY_APP}"
+    fi
+elif [[ -e "${OUTSET_ROOT}" || -L "${OUTSET_ROOT}" ]]; then
+    echo "Leaving ${OUTSET_ROOT} alone: it is reached through a link, not a real folder." >&2
+fi
+
+# A link in /usr/local/bin is removed only when it points at something this
+# package installed and has now taken away.
+if real_folder_chain usr/local/bin && [[ -L "${LEGACY_BIN_LINK}" ]]; then
+    case "$(/usr/bin/readlink "${LEGACY_BIN_LINK}")" in
+        /usr/local/outset/outset|"${LEGACY_ENGINE}"|"${APP_MACOS}/managedstatekeeper")
+            /bin/rm -f "${LEGACY_BIN_LINK}" || exit 1
+            echo "Removed ${LEGACY_BIN_LINK}"
+            ;;
+    esac
+fi
+
+# PATH. The payload carries this file; it is written again here so a Mac whose
+# copy was edited or removed ends up with the one line.
+for dir in "${TARGET}/private" "${TARGET}/private/etc" "${PATHS_DIR}"; do
+    if [[ -L "${dir}" ]] || { [[ -e "${dir}" ]] && [[ ! -d "${dir}" ]]; }; then
+        echo "Refusing ${dir}: it is not a real folder." >&2
+        exit 1
+    fi
+done
+/bin/mkdir -p "${PATHS_DIR}" || exit 1
+stage=$(/usr/bin/mktemp "${PATHS_DIR}/.outset.XXXXXX") || exit 1
+if ! print -r -- "${APP_MACOS}" > "${stage}" ||
+   ! /bin/chmod 644 "${stage}" ||
+   { [[ ${EUID} -eq 0 ]] && ! /usr/sbin/chown root:wheel "${stage}"; } ||
+   ! /bin/mv -f "${stage}" "${PATHS_FILE}"; then
+    /bin/rm -f "${stage}"
+    echo "Could not write ${PATHS_FILE}" >&2
+    exit 1
+fi
+
+exit 0
