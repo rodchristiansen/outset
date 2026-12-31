@@ -153,7 +153,36 @@ check "legacy logs: planted link and hard link stay out of the managed folder" \
 check "legacy logs: the file the links pointed at is unchanged" \
     '[[ "$(/bin/cat "${WORK}/unrelated/secret.txt")" == secret ]]'
 
-# 8. Legacy logs folder is itself a link: nothing moves through it.
+# 8. Legacy logs: a moved log is a new file, mode 644, whatever the old one
+#    was; an oversized file and a name already taken are left where they are.
+seed
+/bin/mkdir -p "${LEGACY_LOGS}" "${MANAGED_LOGS}"
+print "loose" > "${LEGACY_LOGS}/outset.log"
+/bin/chmod 666 "${LEGACY_LOGS}/outset.log"
+old_inode="$(/usr/bin/stat -f %i "${LEGACY_LOGS}/outset.log")"
+exec {held_fd}>>"${LEGACY_LOGS}/outset.log"
+/bin/dd if=/dev/null of="${LEGACY_LOGS}/outset.log.big" bs=1 seek=$(( 51 * 1024 * 1024 )) 2>/dev/null
+print "old copy" > "${LEGACY_LOGS}/outset.log.taken"
+print "already here" > "${MANAGED_LOGS}/outset.log.taken"
+"${LAYOUT}" pkg /unused "${ROOT}" / >/dev/null
+print "written after the move" >&${held_fd}
+exec {held_fd}>&-
+check "legacy logs: a mode 666 log arrives as mode 644" \
+    '[[ "$(/usr/bin/stat -f %Lp "${MANAGED_LOGS}/outset.log")" == 644 && "$(/bin/cat "${MANAGED_LOGS}/outset.log")" == loose ]]'
+check "legacy logs: the moved log is a new file, not the old inode" \
+    '[[ "$(/usr/bin/stat -f %i "${MANAGED_LOGS}/outset.log")" != "${old_inode}" && ! -e "${LEGACY_LOGS}/outset.log" ]]'
+check "legacy logs: a handle held on the old file cannot write to the moved log" \
+    '[[ "$(/bin/cat "${MANAGED_LOGS}/outset.log")" == loose ]]'
+check "legacy logs: the moved log is owned by the installing account" \
+    '[[ "$(/usr/bin/stat -f %u "${MANAGED_LOGS}/outset.log")" == "${EUID}" ]]'
+check "legacy logs: a file over 50 MB is skipped" \
+    '[[ ! -e "${MANAGED_LOGS}/outset.log.big" && -f "${LEGACY_LOGS}/outset.log.big" ]]'
+check "legacy logs: an existing name is kept and the old file left alone" \
+    '[[ "$(/bin/cat "${MANAGED_LOGS}/outset.log.taken")" == "already here" && "$(/bin/cat "${LEGACY_LOGS}/outset.log.taken")" == "old copy" ]]'
+check "legacy logs: no temporary file left in the managed folder" \
+    '[[ -z "$(/usr/bin/find "${MANAGED_LOGS}" -name ".outset-log.*")" ]]'
+
+# 9. Legacy logs folder is itself a link: nothing moves through it.
 seed
 /bin/mkdir -p "${MANAGED_LOGS}" "${WORK}/elsewhere-logs"
 print "not ours" > "${WORK}/elsewhere-logs/outset.log"
@@ -162,7 +191,7 @@ print "not ours" > "${WORK}/elsewhere-logs/outset.log"
 check "legacy logs: nothing moved through a linked logs folder" \
     '[[ ! -e "${MANAGED_LOGS}/outset.log" && -f "${WORK}/elsewhere-logs/outset.log" ]]'
 
-# 9. A clean Mac: nothing to remove, PATH file written.
+# 10. A clean Mac: nothing to remove, PATH file written.
 /bin/rm -rf "${ROOT}"; /bin/mkdir -p "${ROOT}"
 "${LAYOUT}" pkg /unused "${ROOT}" / >/dev/null
 check "clean target gets the paths.d file" \
