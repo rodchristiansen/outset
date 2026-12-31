@@ -10,8 +10,9 @@
 # script, later a link to the app's executable) and the engine bundle
 # /usr/local/outset/Outset.app. Both are removed here. Nothing else under
 # /usr/local/outset is touched: the script folders, share and backup belong to
-# the Mac's administrator. The one exception is the old logs folder, whose
-# outset.log files move to the managed log directory.
+# the Mac's administrator. That includes the old logs folder: logs written
+# before this layout stay in /usr/local/outset/logs, and nothing here reads,
+# copies, moves or deletes them.
 
 TARGET="${3:-/}"
 TARGET="${TARGET%/}"
@@ -57,43 +58,6 @@ if real_folder_chain usr/local/outset; then
     fi
 elif [[ -e "${OUTSET_ROOT}" || -L "${OUTSET_ROOT}" ]]; then
     echo "Leaving ${OUTSET_ROOT} alone: it is reached through a link, not a real folder." >&2
-fi
-
-# Log history from the previous log location, /usr/local/outset/logs, moves
-# into the managed log directory, which only root writes. Only plain files are
-# moved: never a link, never a file with a second name elsewhere and never
-# one over 50 MB, so nothing planted as outset.log* ends up in the
-# root-written folder. A name that already exists there is left alone, and so
-# is the old file. Both
-# folders must be real folders reached through real folders and owned by the
-# account running this (root, in an install).
-owned_folder() {
-    [[ -d "$1" && ! -L "$1" && "$(/usr/bin/stat -f %u "$1")" == "${EUID}" ]]
-}
-LEGACY_LOG_DIR="${OUTSET_ROOT}/logs"
-LEGACY_LOG_MAX_BYTES=$(( 50 * 1024 * 1024 ))
-MANAGED_LOG_DIR="${TARGET}/Library/Managed State/logs"
-if real_folder_chain usr/local/outset/logs && owned_folder "${OUTSET_ROOT}" && owned_folder "${LEGACY_LOG_DIR}" &&
-   real_folder_chain "Library/Managed State/logs" && owned_folder "${MANAGED_LOG_DIR}"; then
-    for logfile in "${LEGACY_LOG_DIR}"/outset.log*(N); do
-        destination="${MANAGED_LOG_DIR}/${logfile:t}"
-        [[ -f "${logfile}" && ! -L "${logfile}" && "$(/usr/bin/stat -f %l "${logfile}")" == 1 ]] || continue
-        [[ ! -e "${destination}" && ! -L "${destination}" ]] || continue
-        (( $(/usr/bin/stat -f %z "${logfile}") <= LEGACY_LOG_MAX_BYTES )) || continue
-        # The old file is never renamed into the folder: it would keep its
-        # owner, its mode and anyone's open handle on it. Its contents are
-        # copied into a new file made here, which is then given its name.
-        stage=$(/usr/bin/mktemp "${MANAGED_LOG_DIR}/.outset-log.XXXXXX") || continue
-        if /bin/cat -- "${logfile}" > "${stage}" &&
-           { [[ ${EUID} -ne 0 ]] || /usr/sbin/chown root:wheel "${stage}"; } &&
-           /bin/chmod 644 "${stage}" &&
-           /bin/mv -n "${stage}" "${destination}" && [[ ! -e "${stage}" ]]; then
-            /bin/rm -f "${logfile}"
-        else
-            /bin/rm -f "${stage}"
-        fi
-    done
-    /bin/rmdir "${LEGACY_LOG_DIR}" 2>/dev/null
 fi
 
 # A link in /usr/local/bin is removed only when it points at something this

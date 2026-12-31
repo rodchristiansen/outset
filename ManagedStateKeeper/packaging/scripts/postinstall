@@ -171,9 +171,9 @@ if [ -x "${MSK_POSTINSTALL}" ]; then
 fi
 
 # Finish the install layout: remove the command link and the engine bundle
-# that older builds left in /usr/local/outset, move the log history of the
-# previous log location into the managed log directory, and put the app's
-# executable on PATH through /etc/paths.d. The script folders are not touched.
+# that older builds left in /usr/local/outset, and put the app's executable
+# on PATH through /etc/paths.d. The script folders and the old logs folder,
+# /usr/local/outset/logs, are not touched.
 OUTSET_LAYOUT="${0:A:h}/outset-layout"
 "${OUTSET_LAYOUT}" "$@" || exit 1
 

@@ -70,6 +70,11 @@ anything in that bundle or following a link in its place, and leaves every
 script folder and its contents as they are. It needs macOS 14 or later; the
 preinstall refuses an older Mac before changing anything.
 
+Logs are not migrated. Logs written before this version remain in
+`/usr/local/outset/logs`, where the package leaves them untouched; new root
+runs log to `/Library/Managed State/logs` and user runs to
+`~/Library/Logs/Managed State`.
+
 The command is `managedstatekeeper`. A script or launchd job calls it by its
 full path; a shell started after the install finds it by name. With no options
 it opens the window, and with any outset option it runs the engine:
