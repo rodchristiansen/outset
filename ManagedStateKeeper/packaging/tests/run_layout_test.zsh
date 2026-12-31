@@ -10,6 +10,8 @@
 #   - a second run changes nothing
 #   - a link named Outset.app or outset is removed itself, never followed, and
 #     nothing is removed through a linked /usr/local/outset
+#   - old log files move to the managed log directory, but a planted link or
+#     hard link named outset.log* does not
 #
 # Needs no root and touches nothing outside its temporary folder:
 #
@@ -132,7 +134,35 @@ check "linked /usr/local/outset: nothing removed through the link" \
 check "linked /usr/local/outset: paths.d file still written" \
     '[[ "$(/bin/cat "${ROOT}/private/etc/paths.d/outset")" == "${APP_MACOS}" ]]'
 
-# 7. A clean Mac: nothing to remove, PATH file written.
+# 7. Legacy logs: plain files move to the managed log directory; a planted
+#    link or hard link named outset.log* does not.
+seed
+LEGACY_LOGS="${OUTSET}/logs"
+MANAGED_LOGS="${ROOT}/Library/Managed State/logs"
+/bin/mkdir -p "${LEGACY_LOGS}" "${MANAGED_LOGS}"
+print "history" > "${LEGACY_LOGS}/outset.log"
+print "older" > "${LEGACY_LOGS}/outset.log.1"
+print "secret" > "${WORK}/unrelated/secret.txt"
+/bin/ln -s "${WORK}/unrelated/secret.txt" "${LEGACY_LOGS}/outset.log.2"
+/bin/ln "${WORK}/unrelated/secret.txt" "${LEGACY_LOGS}/outset.log.3"
+"${LAYOUT}" pkg /unused "${ROOT}" / >/dev/null
+check "legacy logs: plain log files moved" \
+    '[[ "$(/bin/cat "${MANAGED_LOGS}/outset.log")" == history && "$(/bin/cat "${MANAGED_LOGS}/outset.log.1")" == older && ! -e "${LEGACY_LOGS}/outset.log" ]]'
+check "legacy logs: planted link and hard link stay out of the managed folder" \
+    '[[ ! -e "${MANAGED_LOGS}/outset.log.2" && ! -L "${MANAGED_LOGS}/outset.log.2" && ! -e "${MANAGED_LOGS}/outset.log.3" && -z "$(/usr/bin/find "${MANAGED_LOGS}" -type l)" ]]'
+check "legacy logs: the file the links pointed at is unchanged" \
+    '[[ "$(/bin/cat "${WORK}/unrelated/secret.txt")" == secret ]]'
+
+# 8. Legacy logs folder is itself a link: nothing moves through it.
+seed
+/bin/mkdir -p "${MANAGED_LOGS}" "${WORK}/elsewhere-logs"
+print "not ours" > "${WORK}/elsewhere-logs/outset.log"
+/bin/ln -s "${WORK}/elsewhere-logs" "${OUTSET}/logs"
+"${LAYOUT}" pkg /unused "${ROOT}" / >/dev/null
+check "legacy logs: nothing moved through a linked logs folder" \
+    '[[ ! -e "${MANAGED_LOGS}/outset.log" && -f "${WORK}/elsewhere-logs/outset.log" ]]'
+
+# 9. A clean Mac: nothing to remove, PATH file written.
 /bin/rm -rf "${ROOT}"; /bin/mkdir -p "${ROOT}"
 "${LAYOUT}" pkg /unused "${ROOT}" / >/dev/null
 check "clean target gets the paths.d file" \

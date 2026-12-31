@@ -10,7 +10,8 @@
 # script, later a link to the app's executable) and the engine bundle
 # /usr/local/outset/Outset.app. Both are removed here. Nothing else under
 # /usr/local/outset is touched: the script folders, share and backup belong to
-# the Mac's administrator.
+# the Mac's administrator. The one exception is the old logs folder, whose
+# outset.log files move to the managed log directory.
 
 TARGET="${3:-/}"
 TARGET="${TARGET%/}"
@@ -56,6 +57,28 @@ if real_folder_chain usr/local/outset; then
     fi
 elif [[ -e "${OUTSET_ROOT}" || -L "${OUTSET_ROOT}" ]]; then
     echo "Leaving ${OUTSET_ROOT} alone: it is reached through a link, not a real folder." >&2
+fi
+
+# Log history from the previous log location, /usr/local/outset/logs, moves
+# into the managed log directory, which only root writes. Only plain files are
+# moved: never a link, and never a file with a second name elsewhere, so
+# nothing planted as outset.log* ends up in the root-written folder. Both
+# folders must be real folders reached through real folders and owned by the
+# account running this (root, in an install).
+owned_folder() {
+    [[ -d "$1" && ! -L "$1" && "$(/usr/bin/stat -f %u "$1")" == "${EUID}" ]]
+}
+LEGACY_LOG_DIR="${OUTSET_ROOT}/logs"
+MANAGED_LOG_DIR="${TARGET}/Library/Managed State/logs"
+if real_folder_chain usr/local/outset/logs && owned_folder "${OUTSET_ROOT}" && owned_folder "${LEGACY_LOG_DIR}" &&
+   real_folder_chain "Library/Managed State/logs" && owned_folder "${MANAGED_LOG_DIR}"; then
+    for logfile in "${LEGACY_LOG_DIR}"/outset.log*(N); do
+        if [[ -f "${logfile}" && ! -L "${logfile}" && "$(/usr/bin/stat -f %l "${logfile}")" == 1 &&
+              ! -e "${MANAGED_LOG_DIR}/${logfile:t}" && ! -L "${MANAGED_LOG_DIR}/${logfile:t}" ]]; then
+            /bin/mv -n "${logfile}" "${MANAGED_LOG_DIR}/"
+        fi
+    done
+    /bin/rmdir "${LEGACY_LOG_DIR}" 2>/dev/null
 fi
 
 # A link in /usr/local/bin is removed only when it points at something this
